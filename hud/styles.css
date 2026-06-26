@@ -1,0 +1,64 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  -webkit-user-select: none; user-select: none; cursor: default;
+}
+
+/* full HUD: deep space gradient. mini: fully transparent so only the orb shows. */
+body.full {
+  background: radial-gradient(circle at 50% 46%, #0b1826 0%, #060b14 62%, #02040a 100%);
+}
+body.mini { background: transparent; border-radius: 50%; }
+
+#orb { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+#hud { position: absolute; inset: 0; pointer-events: none; color: #cfe9ff; }
+body.mini #hud { display: none; }
+
+#controls { position: absolute; top: 18px; right: 22px; display: flex; gap: 10px; pointer-events: auto; }
+#controls button {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: rgba(18, 24, 33, .6); color: #7fb0c8;
+  border: 1px solid rgba(64, 224, 255, .35);
+  font-size: 15px; line-height: 1; cursor: pointer; transition: all .15s;
+}
+#controls button:hover { color: #fff; border-color: #40e0ff; box-shadow: 0 0 14px rgba(64, 224, 255, .5); background: rgba(64, 224, 255, .12); }
+#closeBtn:hover { color: #fff; border-color: #ff5a6e; box-shadow: 0 0 14px rgba(255, 90, 110, .5); background: rgba(255, 90, 110, .15); }
+
+#brand {
+  position: absolute; top: 38px; left: 0; right: 0; text-align: center;
+  font-size: 26px; font-weight: 700; letter-spacing: 16px; padding-left: 16px;
+  color: #5fe0ff; text-shadow: 0 0 26px rgba(64,224,255,.65);
+}
+#status {
+  position: absolute; top: 84px; left: 0; right: 0; text-align: center;
+  font-size: 11px; letter-spacing: 4px; text-transform: uppercase; color: #6f9fb8;
+}
+#status .dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #40e0ff; box-shadow: 0 0 12px #40e0ff;
+  margin-right: 9px; vertical-align: middle; transition: background .25s, box-shadow .25s;
+}
+
+#center { position: absolute; left: 0; right: 0; bottom: 19%; text-align: center; }
+#prompt {
+  font-size: 30px; font-weight: 200; color: #e6f4ff; letter-spacing: 1px;
+  text-shadow: 0 0 32px rgba(64,224,255,.35);
+}
+#subtitle {
+  margin-top: 20px; font-size: 18px; min-height: 28px; letter-spacing: .4px;
+  transition: opacity .2s;
+}
+#subtitle .me { color: #9fc8dd; }
+#subtitle .jv { color: #ffd27a; text-shadow: 0 0 18px rgba(255,180,80,.45); }
+
+#hints {
+  position: absolute; bottom: 36px; left: 0; right: 0; text-align: center;
+  font-size: 11px; letter-spacing: 2px; color: #3c5566;
+}
+
+/* status indicator colors per state */
+body[data-state="listening"] #status .dot { background: #40e0ff; box-shadow: 0 0 16px #40e0ff; }
+body[data-state="speaking"]  #status .dot { background: #ffc24a; box-shadow: 0 0 16px #ffc24a; }
+body[data-state="thinking"]  #status .dot { background: #a06bff; box-shadow: 0 0 16px #a06bff; }

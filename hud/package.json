@@ -1,0 +1,13 @@
+{
+  "name": "jarvis-hud",
+  "productName": "JARVIS",
+  "version": "0.1.0",
+  "description": "JARVIS - local futuristic voice HUD",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}

@@ -1,0 +1,20 @@
+# dependencies & large downloads (re-fetched locally, not committed)
+hud/node_modules/
+hud/models/
+
+# logs, caches, temp
+hud/stt-debug.log
+*.log
+__pycache__/
+*.pyc
+
+# per-build settings Jarvis writes into generated subprojects
+.claude/
+
+# plugin caches
+.impeccable/
+
+# OS cruft
+Thumbs.db
+desktop.ini
+.DS_Store
