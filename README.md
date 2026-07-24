@@ -1,5 +1,6 @@
 # JARVIS
 
+
 A fully local, voice-driven AI assistant for Windows — a futuristic HUD that listens, talks back,
 controls the computer, and builds software for you. Iron Man's Jarvis, not a chatbot in a box.
 
