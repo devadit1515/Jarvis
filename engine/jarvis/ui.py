@@ -20,6 +20,7 @@ class CardBroker:
         self._broadcast = broadcast
         self._control = control
         self._pending: dict[str, asyncio.Future[str]] = {}
+        self._cards: dict[str, dict] = {}
         self._ids = itertools.count(1)
         self.on_card: Callable[[dict], None] | None = None  # e.g. speak the question
 
@@ -49,6 +50,7 @@ class CardBroker:
             card["options"] = list(options)
         if risk:
             card["risk"] = risk
+        self._cards[rid] = card
         self._broadcast("card", card)
         if self.on_card:
             self.on_card(card)
@@ -58,7 +60,11 @@ class CardBroker:
                 return await fut
         finally:
             self._pending.pop(rid, None)
+            self._cards.pop(rid, None)
             self._broadcast("card_close", {"request_id": rid})
+
+    def card(self, request_id: str) -> dict | None:
+        return self._cards.get(request_id)
 
     def answer(self, request_id: str, answer: str) -> bool:
         fut = self._pending.get(request_id)

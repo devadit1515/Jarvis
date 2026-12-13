@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="%JARVIS_CSP%" />
+    <title>Jarvis</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <span class="brand__name">Jarvis</span>
+      </div>
+      <div id="conn" class="conn" role="status" aria-live="polite">
+        <span class="conn__dot" aria-hidden="true"></span>
+        <span id="conn-text" class="conn__text">Connecting</span>
+      </div>
+    </header>
+
+    <div class="controls">
+      <span id="agent-state" class="agent-state">Ready</span>
+      <div class="controls__buttons">
+        <button id="btn-pause" type="button" class="btn btn--ghost">Pause</button>
+        <button id="btn-kill" type="button" class="btn btn--ghost btn--danger" title="Ctrl+Alt+Shift+Backspace">Stop task</button>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button id="tab-chat" class="tab" role="tab" aria-selected="true" aria-controls="view-chat">Conversation</button>
+      <button id="tab-settings" class="tab" role="tab" aria-selected="false" aria-controls="view-settings">Settings</button>
+    </nav>
+
+    <main>
+      <section id="view-chat" class="view view--chat" role="tabpanel" aria-labelledby="tab-chat">
+        <ol id="history" class="history" aria-live="polite"></ol>
+        <div id="empty" class="empty">
+          <p class="empty__title">Ask Jarvis to do something</p>
+          <p class="empty__hint">Type below, or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from anywhere.</p>
+        </div>
+        <form id="composer" class="composer">
+          <textarea id="input" class="composer__input" rows="2" placeholder="Open Notepad and write a haiku" aria-label="Task for Jarvis"></textarea>
+          <button id="send" type="submit" class="btn btn--primary composer__send">Send</button>
+        </form>
+        <p id="composer-error" class="form-error" role="alert"></p>
+      </section>
+
+      <section id="view-settings" class="view view--settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <form id="settings" class="settings">
+          <fieldset class="field">
+            <legend class="field__label">Speed</legend>
+            <p class="field__hint">How fast the cursor moves. Watch is slow enough to follow by eye.</p>
+            <div class="segmented" role="radiogroup" aria-label="Speed">
+              <label><input type="radio" name="speed" value="watch" /><span>Watch</span></label>
+              <label><input type="radio" name="speed" value="normal" /><span>Normal</span></label>
+              <label><input type="radio" name="speed" value="fast" /><span>Fast</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="field">
+            <legend class="field__label">Narration</legend>
+            <p class="field__hint">How much Jarvis says while it works. Everything spoken also appears as a caption.</p>
+            <div class="segmented" role="radiogroup" aria-label="Narration">
+              <label><input type="radio" name="narration" value="off" /><span>Off</span></label>
+              <label><input type="radio" name="narration" value="brief" /><span>Brief</span></label>
+              <label><input type="radio" name="narration" value="detailed" /><span>Detailed</span></label>
+            </div>
+          </fieldset>
+          <div class="field">
+            <label class="field__label" for="max-long-edge">Screenshot size</label>
+            <p class="field__hint">Longest edge sent to the model, in pixels. Larger is sharper but slower.</p>
+            <div class="range">
+              <input id="max-long-edge" name="max_long_edge" type="range" min="640" max="1920" step="64" />
+              <output id="max-long-edge-out" for="max-long-edge" class="range__out"></output>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field__label" for="model">Model</label>
+            <input id="model" name="model" class="text-input" list="models" autocomplete="off" spellcheck="false" />
+            <datalist id="models">
+              <option value="claude-sonnet-5-5"></option>
+              <option value="claude-opus-5-5"></option>
+            </datalist>
+          </div>
+          <p id="settings-status" class="settings__status" role="status"></p>
+        </form>
+
+        <section class="diag">
+          <h2 class="diag__title">Engine</h2>
+          <dl class="diag__list">
+            <dt>Status</dt><dd id="diag-phase">-</dd>
+            <dt>Mode</dt><dd id="diag-mode">-</dd>
+            <dt>Port</dt><dd id="diag-port">-</dd>
+            <dt>Version</dt><dd id="diag-version">-</dd>
+            <dt>Detail</dt><dd id="diag-detail">-</dd>
+          </dl>
+          <div class="diag__test">
+            <button id="cursor-test" type="button" class="btn btn--ghost">Run cursor test</button>
+            <p class="field__hint">Moves the real cursor to a few points on each monitor. The ghost cursor should fly with it.</p>
+          </div>
+          <p id="cursor-test-status" class="settings__status" role="status"></p>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

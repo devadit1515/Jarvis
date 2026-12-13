@@ -1,0 +1,27 @@
+{
+  "name": "jarvis-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Jarvis desktop shell: overlays, tray, panel and engine lifecycle",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:mock": "node scripts/dev-mock.mjs",
+    "start": "electron-vite preview",
+    "start:mock": "node scripts/dev-mock.mjs --preview",
+    "build": "npm run typecheck && electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "mock-engine": "node scripts/mock-engine.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
+    "electron": "^45.7.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

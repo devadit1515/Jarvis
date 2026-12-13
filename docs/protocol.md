@@ -54,6 +54,10 @@ All coordinates are **physical virtual-desktop pixels**. Monitors left of or abo
 | `settings.set` | partial `Settings` | `Settings` |
 | `task.submit` | `{text}` | `{task_id}` (Phase 3) |
 | `ui.answer` | `{request_id, answer}` | `null` |
+| `ui.replay` | `{request_id}` | `null`; re-shows (and later re-speaks) a pending card's question |
+| `task.cancel` | | `null`; same as `control.kill` |
+| `secrets.set_api_key` | `{key}` | `{has_key}`; stored in Windows Credential Manager |
+| `secrets.status` | | `{has_key}` |
 
 `speed` is `watch`, `normal` or `fast`. `button` is `left`, `right` or `middle`.
 
@@ -76,7 +80,13 @@ Events are JSON-RPC notifications: no `id`, the event name in `method`, the payl
 | `orb` | `{mode: idle\|listening\|thinking\|speaking, level?}` | orb state; `level` is 0–1 mic RMS |
 | `settings` | `Settings` | refresh the panel |
 
-Card answers: `confirm` takes `"yes"` or `"no"`; `ask` takes one of `options` or free text; `handoff` takes `"done"` or `"cancel"`.
+Card answers: `confirm` takes `"yes"` or `"no"`; `ask` takes one of `options` or free text; `handoff` takes `"done"` or `"cancel"`. `options` on confirm and handoff cards only label the buttons; the answer values above do not change. An ask card has no cancel; Esc does nothing on it.
+
+`cursor_path` is one event per move carrying the whole path. A new one replaces any flight in progress. `t` counts from when the client receives it. A single point (or zero duration) is a teleport: draw a ripple at the target.
+
+The shell clears the timeline when state goes from `idle` to `running`. On disconnect it drops to idle and removes any cards, so a dead engine never leaves the border on.
+
+`control.kill` and `control.resume` are idempotent: the shell's global shortcuts and the engine's own keyboard hook may both fire for the same key press.
 
 ## Binary frames (Phase 7)
 
@@ -91,5 +101,11 @@ Binary frames carry audio. Byte 0 is the kind, bytes 1–3 are reserved (zero), 
 ## Settings
 
 ```json
-{ "speed": "normal", "narration": "brief", "max_long_edge": 1280, "model": "claude-sonnet-5-5" }
+{ "speed": "normal", "narration": "brief", "max_long_edge": 1280, "model": "claude-sonnet-5-5", "effort": "medium" }
 ```
+
+`speed`: `watch` | `normal` | `fast`. `narration`: `off` | `brief` | `detailed`. `max_long_edge`: 640–1920. `model`: `claude-sonnet-5-5` | `claude-opus-5-5`. `effort`: `low` | `medium` | `high` | `xhigh` | `max`.
+
+## Engine-side shortcuts and lifecycle
+
+The engine's own keyboard hook handles Ctrl+Alt+Shift+Backspace (kill) and Ctrl+Alt+Enter (resume), so both work in Claude Code mode without the shell. When spawned with `JARVIS_WATCH_STDIN=1`, the engine exits as soon as its stdin closes; the shell keeps that pipe open for the engine's lifetime.

@@ -194,6 +194,17 @@ class Engine:
 
         d.register("ui.answer", answer)
 
+        def replay(request_id: str):
+            card = self.cards.card(request_id)
+            if card is None:
+                raise ValueError(f"no pending card {request_id}")
+            # captions always; speech once a TTS sink is attached (Phase 7)
+            self._broadcast("caption", {"text": card["title"], "role": "assistant"})
+            if self.agent is not None and self.agent.narrator.tts:
+                self.agent.narrator.tts(card["title"])
+
+        d.register("ui.replay", replay)
+
         async def submit(text: str):
             if self.agent is None:
                 raise RpcError(ACTION_FAILED, "the brain is not available in this engine")
