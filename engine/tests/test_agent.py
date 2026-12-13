@@ -557,3 +557,85 @@ async def test_browser_navigate_rejects_non_http(make):
     await run(rig)
     assert rig.bridge.navigated == []
     assert last_results(rig, 1)[0]["is_error"]
+
+
+# ---------------------------------------------------------------- review fixes
+async def test_unrelated_approval_does_not_cover_risky_click(make):
+    delete = TargetInfo(name="Delete account", role="button")
+    rig = make(
+        resp(tool("screenshot")),
+        resp(custom("request_confirmation", action_summary="Open the settings page?", risk="other"),
+             tool("left_click", coordinate=[640, 360])),
+        resp(text("Ok.")),
+        inspector=Inspector(at=delete),
+        answers=["yes", "no"],
+    )  # fmt: skip
+    await run(rig)
+    cards = [p for m, p in rig.events if m == "card"]
+    assert len(cards) == 2 and "Delete account" in cards[1]["title"]
+    assert presses(rig) == []
+
+
+async def test_approval_does_not_carry_into_next_task(make):
+    order = TargetInfo(name="Place order", role="button")
+    rig = make(
+        resp(custom("request_confirmation", action_summary="Place the order?", risk="purchase")),
+        resp(text("Okay.")),
+        resp(tool("screenshot")),
+        resp(tool("left_click", coordinate=[640, 360])),
+        resp(text("Ok.")),
+        inspector=Inspector(at=order),
+        answers=["yes", "no"],
+    )
+    await run(rig, "task one")
+    await run(rig, "task two")
+    cards = [p for m, p in rig.events if m == "card"]
+    assert len(cards) == 2
+    assert presses(rig) == []
+
+
+async def test_max_tokens_with_tool_use_is_repaired(make):
+    rig = make(resp(tool("screenshot"), stop="max_tokens"))
+    await run(rig)
+    last = rig.agent.messages[-1]
+    assert last["role"] == "assistant"
+    assert rig.agent.messages[-2]["content"][0]["type"] == "tool_result"
+
+
+async def test_screen_change_during_confirmation_aborts(make):
+    seq = [TargetInfo(name="Place order", role="button"), TargetInfo(name="Cancel", role="button")]
+
+    class Changing:
+        def at(self, x, y):
+            return seq.pop(0) if len(seq) > 1 else seq[0]
+
+        def focused(self):
+            return None
+
+    rig = make(resp(tool("screenshot")), resp(tool("left_click", coordinate=[640, 360])), resp(text("Ok.")),
+               inspector=Changing(), answers=["yes"])  # fmt: skip
+    await run(rig)
+    assert "screen changed" in last_results(rig, 2)[0]["content"]
+    assert presses(rig) == []
+
+
+async def test_held_button_released_on_takeover(make):
+    rig = make(resp(tool("screenshot")), resp(tool("left_mouse_down"), tool("mouse_move", coordinate=[10, 10])),
+               resp(text("Ok.")))  # fmt: skip
+    real_move = rig.driver.move_to
+
+    def touchy(x, y):
+        rig.engine.control.on_user_input("mouse")
+        real_move(x, y)
+
+    rig.driver.move_to = touchy
+    await rig.agent.submit("drag")
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if rig.engine.control.state.value == "paused":
+            break
+    rig.driver.move_to = real_move
+    rig.engine.control.resume()
+    await asyncio.wait_for(rig.agent.wait(), 5)
+    buttons = [e for e in rig.driver.log if e[0] == "button"]
+    assert buttons[-1] == ("button", "left", False)

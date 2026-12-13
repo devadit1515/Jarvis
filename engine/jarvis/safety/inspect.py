@@ -16,11 +16,15 @@ class TargetInfo:
     nearby_text: str = ""  # ancestor names, window title
     rect: Rect | None = None
     frame_urls: tuple[str, ...] = field(default_factory=tuple)
+    unknown: bool = False  # the query failed: callers must not treat this as "safe"
 
     def summary(self) -> str:
         if self.name and self.role:
             return f"the '{self.name}' {self.role}"
         return f"'{self.name}'" if self.name else "that spot"
+
+
+UNKNOWN = TargetInfo(unknown=True)
 
 
 class TargetInspector(Protocol):

@@ -7,7 +7,9 @@ AgentControl so takeover or the kill switch stops an action within one step.
 
 from __future__ import annotations
 
+import functools
 import random
+import threading
 import time
 from typing import Callable
 
@@ -38,6 +40,18 @@ class ElevatedWindowError(ActionError):
     pass
 
 
+def _action(fn):
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        self._begin()
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            self._end()
+
+    return wrapper
+
+
 class Actuator:
     def __init__(
         self,
@@ -60,11 +74,25 @@ class Actuator:
         self._clipboard = clipboard
         self._rng = rng or random.Random()
         self.last_landing_error = 0
+        self._tokens = threading.local()
+
+    def _begin(self) -> None:
+        """Capture the task token when a top-level action starts (nested calls keep it)."""
+        if getattr(self._tokens, "depth", 0) == 0:
+            self._tokens.token = self.control.token
+        self._tokens.depth = getattr(self._tokens, "depth", 0) + 1
+
+    def _end(self) -> None:
+        self._tokens.depth -= 1
+
+    def _check(self) -> None:
+        self.control.check(getattr(self._tokens, "token", None))
 
     # ------------------------------------------------------------ motion
+    @_action
     def move(self, x: int, y: int, *, speed: Speed | None = None) -> None:
         speed = speed or self.speed
-        self.control.check()
+        self._check()
         start = self.driver.cursor_position()
         path = bezier_path(start, (x, y), speed, rng=self._rng)
         self.emit(
@@ -78,11 +106,11 @@ class Actuator:
         t0 = self._clock()
         try:
             for p in path:
-                self.control.check()
+                self._check()
                 wait = t0 + p.t - self._clock()
                 if wait > 0:
                     self._sleep(wait)
-                    self.control.check()
+                    self._check()
                 self.driver.move_to(p.x, p.y)
         except Exception:
             self.emit({"type": "cursor_abort"})
@@ -98,6 +126,7 @@ class Actuator:
             self.driver.move_to(2 * x - ax, 2 * y - ay)
 
     # ------------------------------------------------------------ mouse
+    @_action
     def click(
         self,
         x: int,
@@ -119,12 +148,13 @@ class Actuator:
                 raise TargetMovedError(f"target moved from ({x}, {y}) to {now}; take a fresh look")
         self.emit({"type": "cursor_click", "x": x, "y": y, "button": MouseButton(button).value, "count": count})
         for i in range(count):
-            self.control.check()
+            self._check()
             if i:
                 self._sleep(DOUBLE_CLICK_GAP)
             self.driver.button(button, True)
             self.driver.button(button, False)
 
+    @_action
     def drag(self, x0: int, y0: int, x1: int, y1: int) -> None:
         self.move(x0, y0)
         self.driver.button(MouseButton.LEFT, True)
@@ -134,20 +164,22 @@ class Actuator:
         finally:
             self.driver.button(MouseButton.LEFT, False)
 
+    @_action
     def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
         self.move(x, y)
-        self.control.check()
+        self._check()
         self.driver.scroll(dx, dy)
 
     # ------------------------------------------------------------ keyboard
+    @_action
     def type_text(self, text: str) -> None:
-        self.control.check()
+        self._check()
         if len(text) > PASTE_THRESHOLD and self._clipboard:
             self._paste(text)
             return
         delay = CHAR_DELAY[self.speed]
         for ch in text:
-            self.control.check()
+            self._check()
             self.driver.type_char(ch)
             if delay:
                 self._sleep(delay)
@@ -164,10 +196,11 @@ class Actuator:
             if saved is not None:
                 put(saved)
 
+    @_action
     def key_combo(self, spec: str) -> None:
         """'ctrl+shift+t', 'Return', or a space-separated sequence 'ctrl+a Delete'."""
         for chord in spec.split():
-            self.control.check()
+            self._check()
             parts = [p for p in chord.split("+") if p] or ["+"]
             held: list[str] = []
             try:

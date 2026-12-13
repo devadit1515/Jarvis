@@ -22,7 +22,7 @@ from jarvis.geometry import ScaleMap
 from jarvis.platform.base import MouseButton
 from jarvis.safety.control import AgentControl
 from jarvis.safety.inspect import NullInspector, TargetInfo, TargetInspector
-from jarvis.safety.policy import ActionContext
+from jarvis.safety.policy import ActionContext, Risk
 
 SETTLE_SECONDS = 0.35  # let the UI repaint before a screenshot that follows an action
 MAX_WAIT = 30.0
@@ -83,6 +83,7 @@ class ComputerTools:
         self.monitor_id: int | None = None
         self._last_action_at = 0.0
         self.settle_seconds = SETTLE_SECONDS
+        self.held_left = False
 
     # ---------------------------------------------------------- helpers
     def _phys(self, coord: Any) -> tuple[int, int]:
@@ -137,7 +138,9 @@ class ComputerTools:
     def _inspect_point(self, phys: tuple[int, int]) -> TargetInfo | None:
         return self.inspector.at(*phys)
 
-    async def _gate_click(self, name: str, phys: tuple[int, int]) -> None:
+    async def _gate_click(self, name: str, phys: tuple[int, int], verb: str = "click") -> TargetInfo | None:
+        """Runs the policy for a pointer action at phys. Returns the inspected target
+        (re-inspected after any confirmation card, so a changed screen aborts)."""
         info = await asyncio.to_thread(self._inspect_point, phys)
         ctx = ActionContext(
             tool="click",
@@ -145,9 +148,35 @@ class ComputerTools:
             target_role=info.role if info else "",
             nearby_text=info.nearby_text if info else "",
             is_password=info.is_password if info else False,
+            target_unknown=bool(info and info.unknown),
         )
-        what = info.summary() if info else "that spot"
-        await self.gate.check(ctx, f"Allow Jarvis to click {what}?")
+        what = info.summary() if info and not info.unknown else "that spot"
+        verdict = await self.gate.check(ctx, f"Allow Jarvis to {verb} {what}?")
+        if verdict.risk is not Risk.SAFE and info and not info.unknown:
+            # the card may have been up for minutes: make sure the same thing is still there
+            now = await asyncio.to_thread(self._inspect_point, phys)
+            if now is None or now.unknown or (now.name, now.role) != (info.name, info.role):
+                raise ToolError("The screen changed while waiting for the user's answer. Take a new screenshot.")
+        return info
+
+    def _verify_for(self, info: TargetInfo | None, phys: tuple[int, int]):
+        """Pre-click check for Actuator.click: the named target must still be under the point."""
+        if info is None or info.unknown or not info.name or info.rect is None:
+            return None
+        x, y = phys
+
+        def verify():
+            now = self._inspect_point(phys)
+            if now is None or now.unknown:
+                return None
+            if (now.name, now.role) != (info.name, info.role):
+                return (x + 10_000, y)  # a different element is under the point: abort
+            if now.rect is not None:
+                (cx0, cy0), (cx1, cy1) = info.rect.center, now.rect.center
+                return (x + cx1 - cx0, y + cy1 - cy0)
+            return None
+
+        return verify
 
     async def _gate_typing(self, tool: str, text: str = "", key: str = "") -> None:
         info = await asyncio.to_thread(self.inspector.focused)
@@ -159,6 +188,7 @@ class ComputerTools:
             target_role=info.role if info else "",
             nearby_text=info.nearby_text if info else "",
             is_password=info.is_password if info else False,
+            target_unknown=bool(info and info.unknown),
         )
         where = f" into {info.summary()}" if info and info.name else ""
         summary = f"Allow Jarvis to press {key}{where}?" if key else f"Allow Jarvis to type{where}?"
@@ -190,8 +220,10 @@ class ComputerTools:
             button, count = CLICK_MEMBERS[name]
             phys = self._phys(inp["coordinate"]) if inp.get("coordinate") is not None else self.act.driver.cursor_position()
             mods = self._modifiers(inp.get("text"))
-            await self._gate_click(name, phys)
-            await th(self._with_modifiers, mods, lambda: self.act.click(*phys, button=button, count=count))
+            info = await self._gate_click(name, phys)
+            verify = self._verify_for(info, phys)
+            await th(self._with_modifiers, mods,
+                     lambda: self.act.click(*phys, button=button, count=count, verify=verify))  # fmt: skip
             self._done()
             return ToolOutput()
 
@@ -205,18 +237,23 @@ class ComputerTools:
             start = self._phys(inp["start_coordinate"])
             end = self._phys(inp["coordinate"])
             mods = self._modifiers(inp.get("text"))
-            await self._gate_click(name, start)
+            await self._gate_click(name, start, verb="drag")
+            await self._gate_click(name, end, verb="drop onto")  # dragging onto Trash is a delete
             await th(self._with_modifiers, mods, lambda: self.act.drag(*start, *end))
             self._done()
             return ToolOutput()
 
         if name == "left_mouse_down":
-            await self._gate_click(name, self.act.driver.cursor_position())
+            await self._gate_click(name, self.act.driver.cursor_position(), verb="press on")
             await th(self.act.driver.button, MouseButton.LEFT, True)
+            self.held_left = True
             return ToolOutput()
 
         if name == "left_mouse_up":
+            if self.held_left:
+                await self._gate_click(name, self.act.driver.cursor_position(), verb="drop onto")
             await th(self.act.driver.button, MouseButton.LEFT, False)
+            self.held_left = False
             self._done()
             return ToolOutput()
 
@@ -267,6 +304,15 @@ class ComputerTools:
             return ToolOutput()
 
         raise ToolError(f"unsupported computer action {name!r}")
+
+    def release_all(self) -> None:
+        """After an interruption or at task end: never leave a button held down,
+        or the user's own mouse movement would drag things."""
+        if self.held_left:
+            try:
+                self.act.driver.button(MouseButton.LEFT, False)
+            finally:
+                self.held_left = False
 
     # ---------------------------------------------------------- blocking bits
     def _hold(self, combo: str, duration: float) -> None:

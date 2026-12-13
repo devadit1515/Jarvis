@@ -139,3 +139,49 @@ class TestReadOnlyTools:
 def test_verdict_has_reason():
     v = classify(click("Delete"))
     assert "delete" in v.reason.lower()
+
+
+class TestReviewGaps:
+    def test_newline_in_typed_text_counts_as_enter_in_message_box(self):
+        ctx = ActionContext(tool="type_text", text="hi\n", target_name="Type a message", target_role="edit")
+        assert classify(ctx).risk is Risk.CONFIRM
+
+    def test_newline_in_notes_is_fine(self):
+        ctx = ActionContext(tool="type_text", text="line one\nline two", target_name="Text editor", target_role="document")
+        assert classify(ctx).risk is Risk.SAFE
+
+    def test_win_r_opens_run_box(self):
+        assert classify(ActionContext(tool="key", key="win+r")).risk is Risk.CONFIRM
+        assert classify(ActionContext(tool="key", key="super+r")).risk is Risk.CONFIRM
+
+    @pytest.mark.parametrize("title", ["Run", "Windows PowerShell", "Command Prompt", "Terminal", "cmd.exe"])
+    def test_enter_in_run_box_or_terminal(self, title):
+        ctx = ActionContext(tool="key", key="Return", target_name="Open:", target_role="combobox", nearby_text=title)
+        assert classify(ctx).risk is Risk.CONFIRM
+
+    @pytest.mark.parametrize("key", ["Delete", "shift+Delete", "del"])
+    def test_delete_key_outside_text_fields(self, key):
+        ctx = ActionContext(tool="key", key=key, target_name="report.docx", target_role="listitem")
+        assert classify(ctx).risk is Risk.CONFIRM
+
+    def test_delete_key_inside_text_field_is_editing(self):
+        ctx = ActionContext(tool="key", key="Delete", target_name="Search", target_role="edit")
+        assert classify(ctx).risk is Risk.SAFE
+
+    @pytest.mark.parametrize("name", ["Empty Recycle Bin", "Move to trash", "Move to Bin"])
+    def test_trash_actions(self, name):
+        assert classify(click(name)).risk is Risk.CONFIRM
+
+    def test_ordinary_keys_in_post_field_are_safe(self):
+        ctx = ActionContext(tool="key", key="BackSpace", target_name="Post text", target_role="edit")
+        assert classify(ctx).risk is Risk.SAFE
+
+    def test_unknown_target_click_needs_confirmation(self):
+        ctx = ActionContext(tool="click", target_unknown=True)
+        assert classify(ctx).risk is Risk.CONFIRM
+
+    def test_unknown_target_typing_needs_confirmation(self):
+        assert classify(ActionContext(tool="type_text", text="hello", target_unknown=True)).risk is Risk.CONFIRM
+
+    def test_unknown_target_plain_key_is_safe(self):
+        assert classify(ActionContext(tool="key", key="Tab", target_unknown=True)).risk is Risk.SAFE

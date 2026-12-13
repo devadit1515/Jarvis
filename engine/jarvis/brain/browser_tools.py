@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from urllib.parse import urlparse
 
-from jarvis.actuators.browser import find_uid_line, map_to_screen, snapshot_flags
+from jarvis.actuators.browser import find_uid_line, lines_around, map_to_screen, snapshot_flags
 from jarvis.brain.computer import ComputerTools, ToolError, ToolOutput
 from jarvis.safety.policy import ActionContext
 
@@ -53,7 +53,8 @@ class BrowserTools:
         role, name = find_uid_line(self.bridge.last_snapshot, uid) or ("element", "")
         frames = await self.bridge.frame_urls()
         ctx = ActionContext(tool=tool, target_name=name, target_role="textbox" if role == "textbox" else role,
-                            frame_urls=frames, text=text, key=key, is_password=is_secret)  # fmt: skip
+                            frame_urls=frames, text=text, key=key, is_password=is_secret,
+                            nearby_text=lines_around(self.bridge.last_snapshot, uid))  # fmt: skip
         label = f"the '{name}' {role}" if name else f"element {uid}"
         verb = {"click": "click", "type_text": "type into", "key": "press Enter in"}[tool]
         await self.computer.gate.check(ctx, f"Allow Jarvis to {verb} {label}?")

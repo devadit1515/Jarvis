@@ -44,3 +44,11 @@ def test_map_to_screen_rejects_offscreen():
     pane = Rect(0, 80, 1280, 700)
     rect = DomRect(x=10, y=900, w=20, h=20, inner_width=1280, inner_height=700)
     assert map_to_screen(rect, pane) is None
+
+
+def test_lines_around_returns_dialog_context():
+    snap = 'uid=1_0 RootWebArea "Files"\n  uid=1_7 dialog "Delete 5 files?"\n    uid=1_8 button "OK"\n'
+    from jarvis.actuators.browser import lines_around
+
+    around = lines_around(snap, "1_8")
+    assert "Delete 5 files?" in around

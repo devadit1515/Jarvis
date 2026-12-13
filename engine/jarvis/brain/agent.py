@@ -146,6 +146,7 @@ class Agent:
         eng = self.engine
         control = eng.control
         control.begin_task()
+        self.gate.reset()
         self.model = eng.settings.model
         self.computer.max_long_edge = eng.settings.max_long_edge
         traj = Trajectory(app_dir() / "trajectories", text) if self._trajectories else NullTrajectory()
@@ -157,7 +158,7 @@ class Agent:
         outcome = "done"
         try:
             for turn in range(1, MAX_TURNS + 1):
-                self.gate.turn = turn
+                self.gate.next_turn()
                 if (
                     self.model != ESCALATION_MODEL
                     and self.model.startswith("claude-sonnet")
@@ -189,6 +190,7 @@ class Agent:
                 consecutive_errors = consecutive_errors + 1 if errors else 0
                 user_content: list[Any] = list(results)
                 if interrupted:
+                    self.computer.release_all()
                     note = await self._wait_for_resume()
                     user_content.append({"type": "text", "text": note})
                 self.messages.append({"role": "user", "content": user_content})
@@ -210,6 +212,9 @@ class Agent:
             self._repair_history(f"Failed with an error: {type(e).__name__}.")
             self.narrator.say(_friendly_error(e))
         finally:
+            self.computer.release_all()
+            if outcome == "done" or outcome == "failed":
+                self._repair_dangling_tool_use()
             self.narrator.close_step({"done": "done", "cancelled": "failed", "failed": "failed"}[outcome])
             self.narrator.orb("idle")
             traj.log("end", outcome=outcome, model=self.model)
@@ -347,7 +352,7 @@ class Agent:
             self.narrator.say(summary)
             answer = await cards.show("confirm", summary, risk=str(inp.get("risk", "")))
             if answer.strip().lower() in ("yes", "y"):
-                self.gate.grant_approval()
+                self.gate.grant_approval(summary)
                 return ToolOutput.text("The user said yes. Go ahead.")
             return ToolOutput.text("The user said no. Do not do it. Ask what they want instead, or stop.")
         if name == "handoff_to_user":
@@ -378,6 +383,13 @@ class Agent:
             await asyncio.sleep(0.5)
             return ToolOutput.text(f"Opened {url}. It may take a moment to load; take a screenshot to check.")
         raise ToolError(f"unknown tool {name}")
+
+    def _repair_dangling_tool_use(self) -> None:
+        """A turn that ended on max_tokens (or a refusal) can still hold tool_use
+        blocks; answer them so the next request is valid."""
+        if self.messages and self.messages[-1].get("role") == "assistant":
+            if any(_get(b, "type") == "tool_use" for b in self.messages[-1]["content"]):
+                self._repair_history("Not executed: the reply was cut off.")
 
     def _repair_history(self, note: str) -> None:
         """Keep the transcript valid after an abrupt stop: answer dangling tool calls

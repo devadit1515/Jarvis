@@ -4,6 +4,7 @@ before it runs, so the model cannot skip the risk policy."""
 from __future__ import annotations
 
 import logging
+import re
 
 from jarvis.safety.policy import ActionContext, Risk, Verdict, classify
 from jarvis.ui import CardBroker
@@ -29,20 +30,31 @@ _HANDOFF_TITLES = {
 class ActionGate:
     def __init__(self, cards: CardBroker) -> None:
         self.cards = cards
-        self._approvals = 0  # one pre-approved CONFIRM after the model's own request_confirmation got Yes
-        self._approval_turn = -1
-        self.turn = 0
+        self.turn = 0  # only ever increases (agent turns and MCP calls share it)
+        self._approval: tuple[str, int] | None = None
 
-    def grant_approval(self) -> None:
-        self._approvals = 1
-        self._approval_turn = self.turn
+    def next_turn(self) -> None:
+        self.turn += 1
 
-    def _consume_approval(self) -> bool:
-        if self._approvals and self.turn - self._approval_turn <= 1:
-            self._approvals = 0
-            return True
-        self._approvals = 0
-        return False
+    def reset(self) -> None:
+        """New task: no approval carries over."""
+        self._approval = None
+
+    def grant_approval(self, summary: str) -> None:
+        """The user said Yes to the model's own request_confirmation. It covers one
+        matching risky action in this turn or the next, so the policy doesn't ask twice."""
+        self._approval = (summary.lower(), self.turn)
+
+    def _consume_approval(self, ctx: ActionContext) -> bool:
+        approval, self._approval = self._approval, None
+        if approval is None:
+            return False
+        summary, turn = approval
+        if not turn <= self.turn <= turn + 1:
+            return False
+        # the approved question must be about this target, e.g. "Place the order?" for "Place order"
+        words = re.findall(r"[a-z]{4,}", (ctx.target_name or "").lower())
+        return any(w in summary for w in words)
 
     async def check(self, ctx: ActionContext, summary: str) -> Verdict:
         verdict = classify(ctx)
@@ -50,7 +62,7 @@ class ActionGate:
             return verdict
         log.info("policy %s for %s: %s", verdict.risk.name, ctx.tool, verdict.reason)
         if verdict.risk is Risk.CONFIRM:
-            if self._consume_approval():
+            if self._consume_approval(ctx):
                 return verdict
             answer = await self.cards.show("confirm", summary, body=verdict.reason, risk=verdict.reason)
             if answer.strip().lower() not in ("yes", "y"):

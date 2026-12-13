@@ -261,7 +261,7 @@ class Engine:
         read_only_actions = {"screenshot", "zoom", "cursor_position"}
 
         async def computer_act(action: str, input: dict | None = None):
-            agent.gate.turn += 1  # each MCP call counts as a turn for one-shot approvals
+            agent.gate.next_turn()  # each MCP call counts as a turn for one-shot approvals
             return await gated(lambda: agent.computer.execute(str(action), dict(input or {})),
                                read_only=str(action) in read_only_actions)
 
@@ -281,7 +281,7 @@ class Engine:
             answer = await self.cards.show("confirm", summary, risk=risk)
             approved = answer.strip().lower() in ("yes", "y")
             if approved:
-                agent.gate.grant_approval()
+                agent.gate.grant_approval(summary)
             return {"approved": approved}
 
         async def uia_snapshot():
@@ -292,13 +292,13 @@ class Engine:
         async def uia_act(id: int, action: str, value: str = ""):
             if agent.uia is None:
                 raise RpcError(ACTION_FAILED, "UI Automation is not available")
-            agent.gate.turn += 1
+            agent.gate.next_turn()
             return await gated(lambda: agent.uia.run(int(id), str(action), str(value)))
 
         async def browser_run(name: str, input: dict | None = None):
             if agent.browser is None:
                 raise RpcError(ACTION_FAILED, "the browser layer is not available")
-            agent.gate.turn += 1
+            agent.gate.next_turn()
             return await gated(lambda: agent.browser.run(str(name), dict(input or {})),
                                read_only=str(name) == "browser_snapshot")
 

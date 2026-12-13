@@ -29,6 +29,7 @@ class ActionContext:
     text: str = ""  # text about to be typed
     key: str = ""  # key combo about to be pressed
     declared_risk: str | None = None
+    target_unknown: bool = False  # the target could not be inspected (UIA timeout or error)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +64,8 @@ _CONFIRM_WORDS = re.compile(
     r"\b("
     r"buy|purchase|pay|checkout|check\s?out|place\s+(?:your\s+)?order|submit\s+order|confirm\s+(?:purchase|payment|order)"
     r"|send|post|publish|tweet"
-    r"|delete|remove|discard|erase|uninstall|install"
+    r"|delete|remove|discard|erase|uninstall|install|empty\s+(?:the\s+)?(?:recycle\s+bin|trash|bin)"
+    r"|move\s+to\s+(?:the\s+)?(?:trash|bin|recycle\s+bin)"
     r"|transfer"
     r"|accept(?:\s+(?:all|the))*\s+(?:terms|agreement|conditions)|i\s+agree"
     r"|subscribe"
@@ -80,7 +82,13 @@ _MESSAGE_FIELD = re.compile(r"\b(message|reply|comment|tweet|post|chat|email|com
 
 _TEXT_ROLES = {"edit", "text", "textbox", "searchbox", "combobox", "document", "textarea"}
 
-_ENTER_KEYS ={"enter", "return", "ctrl+enter", "ctrl+return", "cmd+enter"}
+_TERMINAL = re.compile(
+    r"(?:^|\|\s*)run\s*(?:$|\|)|powershell|command prompt|\bterminal\b|cmd\.exe|\bbash\b|\bwsl\b", re.IGNORECASE
+)
+_RUN_BOX_KEYS = {"win+r", "super+r", "meta+r", "cmd+r", "lwin+r"}
+_DELETE_KEYS = {"delete", "del", "shift+delete", "shift+del"}
+
+_ENTER_KEYS = {"enter", "return", "ctrl+enter", "ctrl+return", "cmd+enter"}
 
 _CAPTCHA_URL = re.compile(r"recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha", re.I)
 
@@ -157,17 +165,33 @@ def classify(ctx: ActionContext) -> Verdict:
     rule = Verdict(Risk.SAFE, "no risky signal")
     name = ctx.target_name or ""
     is_text_field = ctx.target_role.lower() in _TEXT_ROLES
-    if is_text_field and ctx.tool not in KEY_TOOLS:
-        # clicking into or typing into "Post a comment" is harmless; submitting it is not
+    key = ctx.key.lower().replace(" ", "")
+    is_key = ctx.tool in KEY_TOOLS
+    # Enter pressed, or typed as a newline: both submit
+    enter = (is_key and key in _ENTER_KEYS) or (ctx.tool in TYPING_TOOLS and ("\n" in ctx.text or "\r" in ctx.text))
+
+    if is_text_field and not enter:
+        # clicking into, typing into or editing "Post a comment" is harmless; submitting it is not
         pass
     elif m := _CONFIRM_WORDS.search(name):
         rule = Verdict(Risk.CONFIRM, f"target '{name}' looks like: {m.group(1).lower()}")
     elif _GENERIC_NAMES.match(name) and (m := _CONFIRM_WORDS.search(ctx.nearby_text or "")):
         rule = Verdict(Risk.CONFIRM, f"'{name}' confirms: {m.group(1).lower()}")
 
-    if ctx.tool in KEY_TOOLS and ctx.key.lower().replace(" ", "") in _ENTER_KEYS:
+    if enter:
         if _MESSAGE_FIELD.search(name):
             rule = Verdict(Risk.CONFIRM, f"pressing Enter in '{name}' may send a message")
+        elif _TERMINAL.search(ctx.nearby_text or "") or _TERMINAL.search(name):
+            rule = Verdict(Risk.CONFIRM, "pressing Enter in a terminal or the Run box runs a command")
+    if is_key and key in _RUN_BOX_KEYS:
+        rule = Verdict(Risk.CONFIRM, "Win+R opens the Run box, which can run commands")
+    if is_key and key in _DELETE_KEYS and not is_text_field:
+        rule = Verdict(Risk.CONFIRM, "the Delete key outside a text field deletes the selection")
+
+    if rule.risk is Risk.SAFE and ctx.target_unknown and (
+        ctx.tool in TYPING_TOOLS or ctx.tool == "click" or enter
+    ):
+        rule = Verdict(Risk.CONFIRM, "couldn't check what this targets, so asking first")
 
     if rule.risk is Risk.SAFE and declared is Risk.CONFIRM:
         return Verdict(Risk.CONFIRM, "model declared this action risky")

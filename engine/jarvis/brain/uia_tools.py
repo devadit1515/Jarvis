@@ -63,12 +63,14 @@ class UiaTools:
         center = rect.center
 
         typing = action in ("set_value", "type")
+        around = await asyncio.to_thread(self.tree.at, *center)  # dialog / ancestor text for "OK"-style buttons
         ctx = ActionContext(
             tool="type_text" if typing else "click",
             text=value if typing else "",
             target_name=el.name,
             target_role=el.role,
             is_password=el.is_password,
+            nearby_text=around.nearby_text if around else "",
         )
         label = f"the '{el.name}' {el.role}" if el.name else f"element {eid}"
         await self.computer.gate.check(ctx, f"Allow Jarvis to {action.replace('_', ' ')} {label}?")

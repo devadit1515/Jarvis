@@ -64,6 +64,8 @@ class AgentControl:
         self._listeners: list[Listener] = []
         self._expect_input = 0
         self.paused_at: float | None = None
+        self.owned = False  # a task (agent loop or a manual action) is in charge of RUNNING/PAUSED
+        self.locked_out = False  # set by the kill switch: refuse direct actions until the user resumes
 
     # ------------------------------------------------------------ queries
     @property
@@ -73,10 +75,12 @@ class AgentControl:
     def add_listener(self, fn: Listener) -> None:
         self._listeners.append(fn)
 
-    def check(self) -> None:
-        """Raise if the current action must stop."""
+    def check(self, token: CancelToken | None = None) -> None:
+        """Raise if the current action must stop. Pass the token captured when
+        the action started, so a straggler from a cancelled task can't run on
+        under the next task's token."""
         with self._lock:
-            self.token.check()
+            (token or self.token).check()
             if self._state is ControlState.PAUSED:
                 raise TaskPaused(self.pause_reason or "paused")
 
@@ -85,13 +89,21 @@ class AgentControl:
         with self._lock:
             self.token = CancelToken()
             self.interrupted.clear()
+            self.owned = True
             self._set(ControlState.RUNNING, "task started")
             return self.token
 
     def end_task(self) -> None:
         with self._lock:
+            self.owned = False
             if self._state is not ControlState.IDLE:
                 self._set(ControlState.IDLE, "task finished")
+
+    def release(self) -> None:
+        """The owning action is gone (e.g. an MCP call that ended because the user
+        took over). A later resume then returns to IDLE instead of an ownerless RUNNING."""
+        with self._lock:
+            self.owned = False
 
     def pause(self, reason: str) -> None:
         with self._lock:
@@ -103,17 +115,26 @@ class AgentControl:
 
     def resume(self) -> None:
         with self._lock:
+            self.locked_out = False
             if self._state is ControlState.PAUSED:
                 self.pause_reason = ""
                 self.paused_at = None
                 self.interrupted.clear()
-                self._set(ControlState.RUNNING, "resumed")
+                if self.owned:
+                    self._set(ControlState.RUNNING, "resumed")
+                else:
+                    self._set(ControlState.IDLE, "resumed")
 
-    def kill(self) -> None:
+    def kill(self, lockout: bool = True) -> None:
+        """lockout: refuse further direct actions until the user resumes (the
+        kill switch must stick; a model must not simply start the next action)."""
         with self._lock:
             self.token.cancel()
             self.interrupted.set()
             self.pause_reason = ""
+            self.owned = False
+            if lockout:
+                self.locked_out = True
             if self._state is not ControlState.IDLE:
                 self._set(ControlState.IDLE, "killed")
 

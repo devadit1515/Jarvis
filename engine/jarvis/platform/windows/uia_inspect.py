@@ -12,7 +12,7 @@ import logging
 from ctypes import wintypes as W
 
 from jarvis.geometry import Rect
-from jarvis.safety.inspect import TargetInfo
+from jarvis.safety.inspect import UNKNOWN, TargetInfo
 
 log = logging.getLogger(__name__)
 
@@ -46,9 +46,15 @@ class UIAInspector:
     def _run(self, fn, *args) -> TargetInfo | None:
         try:
             return self._pool.submit(fn, *args).result(self._timeout)
-        except Exception as e:  # a hung or crashed target app must not hang the agent
+        except concurrent.futures.TimeoutError:
+            # a hung target app blocks the COM thread; start a fresh one so later queries aren't stuck behind it
+            log.warning("UIA query timed out; restarting the UIA thread")
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = concurrent.futures.ThreadPoolExecutor(1, "jarvis-uia", initializer=self._init)
+            return UNKNOWN
+        except Exception as e:
             log.debug("UIA query failed: %s", e)
-            return None
+            return UNKNOWN
 
     def at(self, x: int, y: int) -> TargetInfo | None:
         return self._run(self._at, x, y)

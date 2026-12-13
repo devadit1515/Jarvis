@@ -62,6 +62,15 @@ def find_uid_line(snapshot: str, uid: str) -> tuple[str, str] | None:
     return None
 
 
+def lines_around(snapshot: str, uid: str, radius: int = 8) -> str:
+    """Snapshot text near an element: dialog titles and messages for "OK"-style buttons."""
+    lines = snapshot.splitlines()
+    for i, line in enumerate(lines):
+        if f"uid={uid} " in line or line.rstrip().endswith(f"uid={uid}"):
+            return "\n".join(lines[max(0, i - radius) : i + radius + 1])
+    return ""
+
+
 def snapshot_flags(snapshot: str) -> dict:
     return {"captcha": bool(_CAPTCHA.search(snapshot))}
 

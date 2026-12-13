@@ -152,3 +152,46 @@ def test_suppressed_user_input_does_not_pause():
     assert c.state is ControlState.RUNNING
     c.on_user_input("mouse")
     assert c.state is ControlState.PAUSED
+
+
+def test_resume_without_owner_goes_idle():
+    c = AgentControl()
+    c.begin_task()
+    c.on_user_input("mouse")
+    c.release()  # the action that owned the task is gone
+    c.resume()
+    assert c.state is ControlState.IDLE
+
+
+def test_resume_with_owner_goes_running():
+    c = AgentControl()
+    c.begin_task()
+    c.on_user_input("mouse")
+    c.resume()
+    assert c.state is ControlState.RUNNING
+
+
+def test_kill_switch_locks_out_until_resume():
+    c = AgentControl()
+    c.begin_task()
+    c.kill()
+    assert c.locked_out
+    c.resume()
+    assert not c.locked_out
+
+
+def test_internal_kill_does_not_lock_out():
+    c = AgentControl()
+    c.begin_task()
+    c.kill(lockout=False)
+    assert not c.locked_out
+
+
+def test_captured_token_stays_cancelled_after_new_task():
+    c = AgentControl()
+    old = c.begin_task()
+    c.kill()
+    c.begin_task()
+    with pytest.raises(TaskCancelled):
+        c.check(old)
+    c.check()  # new task is fine
