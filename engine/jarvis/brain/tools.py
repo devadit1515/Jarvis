@@ -1,0 +1,94 @@
+"""Tool definitions sent to the model. Order and content are fixed so the
+tools prefix stays byte-identical across requests (prompt caching)."""
+
+from __future__ import annotations
+
+COMPUTER_TOOLSET = {"type": "computer_toolset_20260801"}
+
+
+def _tool(name: str, description: str, properties: dict, required: list[str] | None = None) -> dict:
+    return {
+        "name": name,
+        "description": description,
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": properties,
+            "required": required if required is not None else list(properties),
+            "additionalProperties": False,
+        },
+    }
+
+
+CUSTOM_TOOLS: list[dict] = [
+    _tool(
+        "speak",
+        "Say one short sentence out loud (also shown as a caption). Use it at milestones only, "
+        "e.g. 'Opening Spotify.' At most about 12 words. Never ask questions with it.",
+        {"text": {"type": "string", "description": "One short spoken sentence, plain words, no markdown."}},
+    ),
+    _tool(
+        "ask_user",
+        "Ask the user a question. Shows an on-screen card with clickable options and a text box, "
+        "speaks the question, and waits for the answer. The only way to ask the user anything.",
+        {
+            "question": {"type": "string"},
+            "options": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Two to five short answer choices. Use an empty array for a free-text answer.",
+            },
+        },
+    ),
+    _tool(
+        "request_confirmation",
+        "Ask the user to approve a risky action before you do it: buying, paying, sending or posting "
+        "anything, deleting, installing or uninstalling, accepting terms. Shows Yes/No buttons and waits.",
+        {
+            "action_summary": {
+                "type": "string",
+                "description": "What you are about to do, as a short question, e.g. 'Send this email to Sam?'",
+            },
+            "risk": {
+                "type": "string",
+                "enum": ["purchase", "send", "delete", "install", "account", "other"],
+            },
+        },
+    ),
+    _tool(
+        "handoff_to_user",
+        "Hand control to the user for something only a human should do: a CAPTCHA or bot check, a "
+        "password or sign-in, a 2FA or verification code, or a payment detail. Waits until they say "
+        "they are done. Never try to do these yourself.",
+        {
+            "reason": {"type": "string", "enum": ["captcha", "login", "two_factor", "payment", "other"]},
+            "message": {
+                "type": "string",
+                "description": "One sentence telling the user what to do, e.g. 'Please sign in, then press Done.'",
+            },
+        },
+    ),
+    _tool(
+        "screenshot_monitor",
+        "Take a screenshot of a specific monitor and make it the active one for later clicks. "
+        "Monitor ids are listed in the context.",
+        {"monitor": {"type": "integer"}},
+    ),
+    _tool(
+        "open_url",
+        "Open a web address or app link with the system handler (the user's default browser for "
+        "https). Supports https, http, spotify:, ms-settings:, mailto:. Faster than clicking through menus.",
+        {"url": {"type": "string"}},
+    ),
+]
+
+
+def all_tools() -> list[dict]:
+    # cache breakpoint after the tools block
+    tools = [dict(t) for t in CUSTOM_TOOLS]
+    toolset = dict(COMPUTER_TOOLSET)
+    toolset["cache_control"] = {"type": "ephemeral"}
+    return tools + [toolset]
+
+
+CUSTOM_TOOL_NAMES = frozenset(t["name"] for t in CUSTOM_TOOLS)

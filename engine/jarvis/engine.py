@@ -45,6 +45,7 @@ class Engine:
         self.shots = Screenshotter(screen, driver)
         self.cards = CardBroker(lambda m, p: self._broadcast(m, p), self.control)
         self._input_lock = asyncio.Lock()
+        self.agent = None  # attached by attach_agent()
         self.dispatcher = Dispatcher()
         self.control.add_listener(self._on_state)
         self._register()
@@ -187,6 +188,36 @@ class Engine:
 
         d.register("ui.answer", answer)
 
+        async def submit(text: str):
+            if self.agent is None:
+                raise RpcError(ACTION_FAILED, "the brain is not available in this engine")
+            text = str(text).strip()
+            if not text:
+                raise ValueError("text is empty")
+            return {"task_id": await self.agent.submit(text)}
+
+        d.register("task.submit", submit)
+        d.register("task.cancel", self.control.kill)
+
+        def set_key(key: str):
+            from jarvis import secrets
+
+            if not str(key).strip():
+                raise ValueError("key is empty")
+            secrets.set_api_key(str(key))
+            return {"has_key": True}
+
+        def key_status():
+            from jarvis import secrets
+
+            return {"has_key": secrets.has_api_key()}
+
+        d.register("secrets.set_api_key", set_key)
+        d.register("secrets.status", key_status)
+
+    def attach_agent(self, agent) -> None:
+        self.agent = agent
+
     def status(self) -> dict:
         backend = getattr(self.screen, "backend", type(self.screen).__name__)
         return {
@@ -207,15 +238,23 @@ class Engine:
         return self.settings.as_dict()
 
 
-def build_windows_engine(**kw) -> Engine:
+def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
     from jarvis.platform.windows.hooks import WindowsInputHooks
     from jarvis.platform.windows.input import WindowsInput, get_clipboard_text, set_clipboard_text
     from jarvis.platform.windows.screen import WindowsScreen
 
-    return Engine(
+    engine = Engine(
         WindowsInput(),
         WindowsScreen(),
         WindowsInputHooks(),
         clipboard=(get_clipboard_text, set_clipboard_text),
         **kw,
     )
+    if with_agent:
+        from jarvis.brain.agent import Agent
+        from jarvis.brain.caller import AnthropicCaller
+        from jarvis.platform.windows.uia_inspect import UIAInspector
+        from jarvis.secrets import get_api_key
+
+        engine.attach_agent(Agent(engine, AnthropicCaller(get_api_key), inspector=UIAInspector()))
+    return engine

@@ -25,6 +25,8 @@ def runtime_file() -> Path:
 
 
 NARRATION_LEVELS = ("off", "brief", "detailed")
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 
 
 @dataclass
@@ -33,9 +35,14 @@ class Settings:
     narration: str = "brief"
     max_long_edge: int = 1280
     model: str = "claude-sonnet-5-5"
+    effort: str = "medium"
 
     def validate(self) -> None:
         Speed(self.speed)
+        if self.effort not in EFFORT_LEVELS:
+            raise ValueError(f"effort must be one of {EFFORT_LEVELS}")
+        if self.model not in MODELS:
+            raise ValueError(f"model must be one of {MODELS}")
         if self.narration not in NARRATION_LEVELS:
             raise ValueError(f"narration must be one of {NARRATION_LEVELS}")
         if not 640 <= int(self.max_long_edge) <= 1920:

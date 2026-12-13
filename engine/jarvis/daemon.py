@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from jarvis.engine import build_windows_engine
 
-    engine = build_windows_engine()
+    engine = build_windows_engine(with_agent=True)
 
     async def run() -> None:
         stop = asyncio.Event()
