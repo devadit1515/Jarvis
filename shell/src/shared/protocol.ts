@@ -30,6 +30,11 @@ export interface Settings {
   narration: Narration
   max_long_edge: number
   model: string
+  effort?: string
+  /** Mic open and voice pipeline running. Absent on engines without voice support. */
+  voice?: boolean
+  /** "Hey Jarvis" wake word. Absent on engines without voice support. */
+  wake_word?: boolean
 }
 
 // ---------------------------------------------------------------- handshake
@@ -46,6 +51,8 @@ export interface WelcomeMessage {
   state: AgentState
   monitors: Monitor[]
   settings: Settings
+  /** True when the hello carried the shell token (spawn mode). Absent on older engines. */
+  privileged?: boolean
 }
 
 export interface RuntimeInfo {
@@ -91,7 +98,9 @@ export const RpcErrorCode = {
   BadParams: -32602,
   ActionFailed: -32000,
   Interrupted: -32001,
-  BlockedByPolicy: -32002
+  BlockedByPolicy: -32002,
+  /** Privileged method on a connection that did not authenticate with the shell token (attach mode). */
+  NotPrivileged: -32003
 } as const
 
 /** Request methods and their params/results. */
@@ -118,8 +127,10 @@ export interface RpcMethods {
   'settings.set': { params: Partial<Settings>; result: Settings }
   'task.submit': { params: { text: string }; result: { task_id: string } }
   'ui.answer': { params: { request_id: string; answer: string }; result: null }
-  /** Not in protocol.md yet: asks the engine to speak a card's question again. */
+  /** Re-shows (and later re-speaks) a pending card's question. */
   'ui.replay': { params: { request_id: string }; result: null }
+  /** Phase 7: TTS became audible (true) or the playback queue drained / was flushed (false). */
+  'audio.playback': { params: { playing: boolean }; result: null }
 }
 
 export type RpcMethod = keyof RpcMethods

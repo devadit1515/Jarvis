@@ -21,6 +21,8 @@ let init: OverlayInit | null = null
 let activeDisplayId = -1
 let connected = false
 let orbMode: OrbMode = 'idle'
+let voiceOn = false
+let micUnavailable = false
 
 // ------------------------------------------------------------------ label bubble
 
@@ -88,7 +90,9 @@ function applyState(state: AgentState, reason: string | null): void {
 
 function applyOrb(mode: OrbMode, level: number): void {
   orbMode = mode
-  orbEl.className = `orb orb--${connected ? mode : 'offline'}`
+  const muted = connected && (!voiceOn || micUnavailable)
+  orbEl.className = `orb orb--${connected ? mode : 'offline'}${muted ? ' orb--muted' : ''}${connected && voiceOn && micUnavailable ? ' orb--mic-unavailable' : ''}`
+  orbEl.title = !voiceOn ? 'Voice is off' : micUnavailable ? 'Microphone unavailable' : ''
   orbEl.style.setProperty('--level', level.toFixed(3))
 }
 
@@ -121,6 +125,8 @@ api.onMessage((msg: OverlayMessage) => {
       applyLayout(msg.init)
       const s = msg.snapshot
       connected = s.connected
+      voiceOn = s.voice
+      micUnavailable = s.micUnavailable
       applyState(s.state, s.reason)
       applyOrb(s.orb.mode, s.orb.level)
       timeline.reset(s.timeline)
@@ -169,6 +175,15 @@ api.onMessage((msg: OverlayMessage) => {
     case 'connection':
       connected = msg.connected
       applyOrb(orbMode, 0)
+      break
+    case 'voice':
+      voiceOn = msg.enabled
+      micUnavailable = msg.unavailable
+      applyOrb(orbMode, 0)
+      break
+    case 'micLevel':
+      // The engine decides when Jarvis is listening; the live level only animates that state.
+      if (orbMode === 'listening') orbEl.style.setProperty('--level', msg.level.toFixed(3))
       break
   }
 })

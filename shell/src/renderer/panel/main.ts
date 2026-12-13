@@ -1,4 +1,4 @@
-import type { EngineStatus, HistoryItem, PanelMessage } from '../../shared/ipc'
+import type { AudioStatus, EngineStatus, HistoryItem, PanelMessage } from '../../shared/ipc'
 import type { Settings } from '../../shared/protocol'
 
 const api = window.jarvis
@@ -22,6 +22,10 @@ const maxEdgeOut = $<HTMLOutputElement>('max-long-edge-out')
 const modelInput = $<HTMLInputElement>('model')
 const cursorTestBtn = $<HTMLButtonElement>('cursor-test')
 const cursorTestStatus = $('cursor-test-status')
+const voiceInput = $<HTMLInputElement>('voice')
+const wakeInput = $<HTMLInputElement>('wake-word')
+const micStatus = $('mic-status')
+let audio: AudioStatus = { supported: false, micOpen: false, micUnavailable: false, playing: false, error: null }
 
 let status: EngineStatus | null = null
 let partialEl: HTMLLIElement | null = null
@@ -173,6 +177,22 @@ function fillSettings(s: Settings): void {
   maxEdge.value = String(s.max_long_edge)
   maxEdgeOut.textContent = `${s.max_long_edge} px`
   if (document.activeElement !== modelInput) modelInput.value = s.model
+  // Engines without voice support don't send these keys; never send them back to such an engine.
+  const supported = typeof s.voice === 'boolean'
+  voiceInput.disabled = !supported
+  wakeInput.disabled = !supported || s.voice !== true
+  voiceInput.checked = s.voice === true
+  wakeInput.checked = s.wake_word === true
+  renderAudio()
+}
+
+function renderAudio(): void {
+  micStatus.dataset.tone = audio.error ? 'error' : ''
+  if (voiceInput.disabled) micStatus.textContent = "This engine doesn't support voice yet."
+  else if (audio.error) micStatus.textContent = audio.micUnavailable ? `${audio.error}. Turn Voice off and on to try again.` : audio.error
+  else if (!voiceInput.checked) micStatus.textContent = 'Microphone off.'
+  else if (audio.micOpen) micStatus.textContent = audio.playing ? 'Microphone on. Jarvis is speaking.' : 'Microphone on.'
+  else micStatus.textContent = 'Opening the microphone.'
 }
 
 async function loadSettings(): Promise<void> {
@@ -202,6 +222,7 @@ settingsForm.addEventListener('change', (e) => {
   const t = e.target as HTMLInputElement
   if (t.name === 'speed' || t.name === 'narration') void saveSettings({ [t.name]: t.value } as Partial<Settings>)
   else if (t.name === 'max_long_edge') void saveSettings({ max_long_edge: Number(t.value) })
+  else if (t.name === 'voice' || t.name === 'wake_word') void saveSettings({ [t.name]: t.checked } as Partial<Settings>)
   else if (t.name === 'model' && t.value.trim()) void saveSettings({ model: t.value.trim() })
 })
 maxEdge.addEventListener('input', () => (maxEdgeOut.textContent = `${maxEdge.value} px`))
@@ -238,6 +259,10 @@ api.onMessage((msg: PanelMessage) => {
     case 'settings':
       fillSettings(msg.settings)
       break
+    case 'audio':
+      audio = msg.audio
+      renderAudio()
+      break
     case 'focusInput':
       selectTab(0)
       input.focus()
@@ -248,6 +273,8 @@ api.onMessage((msg: PanelMessage) => {
 
 void (async () => {
   renderStatus(await api.status())
+  audio = await api.audioStatus()
+  renderAudio()
   for (const item of await api.history()) addHistory(item)
   if ((status as EngineStatus | null)?.phase === 'connected') void loadSettings()
 })()

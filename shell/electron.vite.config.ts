@@ -44,7 +44,8 @@ export default defineConfig(({ command }) => ({
       rolldownOptions: {
         input: {
           overlay: resolve(__dirname, 'src/preload/overlay.ts'),
-          panel: resolve(__dirname, 'src/preload/panel.ts')
+          panel: resolve(__dirname, 'src/preload/panel.ts'),
+          audio: resolve(__dirname, 'src/preload/audio.ts')
         }
       }
     }
@@ -52,11 +53,14 @@ export default defineConfig(({ command }) => ({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     plugins: [cspPlugin(command)],
+    // The mic capture AudioWorklet is loaded with `?worker&url`; worklets are module scripts.
+    worker: { format: 'es' },
     build: {
       rolldownOptions: {
         input: {
           overlay: resolve(__dirname, 'src/renderer/overlay/index.html'),
-          panel: resolve(__dirname, 'src/renderer/panel/index.html')
+          panel: resolve(__dirname, 'src/renderer/panel/index.html'),
+          audio: resolve(__dirname, 'src/renderer/audio/index.html')
         }
       }
     }

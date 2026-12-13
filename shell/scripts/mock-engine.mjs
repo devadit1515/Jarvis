@@ -11,6 +11,12 @@
 //
 // task.submit text containing "ask" shows an ask card, "handoff" a handoff
 // card, "error" a failed step; anything else runs the confirm-card script.
+// Every task starts with a short, quiet TTS tone (binary 0x02 frames).
+//
+// Audio (Phase 7): mic frames (0x01) are validated and counted, with a log line
+// every 50. `audio.playback` calls are logged with their timing. Mock-only RPCs:
+// `mock.tts {seconds?, freq?, amplitude?}` streams a quiet tone, `mock.flush`
+// sends a 0x03 flush. Any hello token is accepted and treated as privileged.
 
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -73,7 +79,7 @@ const at = (fx, fy, m = primary) => [Math.round(m.rect.left + m.rect.width * fx)
 
 // ------------------------------------------------------------------ state
 
-let settings = { speed: 'normal', narration: 'brief', max_long_edge: 1280, model: 'claude-sonnet-5-5' }
+let settings = { speed: 'normal', narration: 'brief', max_long_edge: 1280, model: 'claude-sonnet-5-5', effort: 'medium', voice: false, wake_word: true }
 let state = 'idle'
 let pauseReason = null
 let cursor = at(0.5, 0.5)
@@ -213,6 +219,8 @@ async function runTask(task, text) {
     setState('running')
     broadcast('orb', { mode: 'thinking' })
     await sleep(400)
+    // A short, quiet synthetic "voice" so playback and audio.playback can be checked.
+    void sendTone({ seconds: 0.4 })
     await say('On it.')
     await checkpoint(task)
 
@@ -304,6 +312,86 @@ function killTask() {
   if (state === 'paused') setState('running')
 }
 
+// ------------------------------------------------------------------ audio (Phase 7)
+
+const TTS_RATE = 24000
+let ttsSeq = 0
+let ttsStartedAt = 0
+let ttsGeneration = 0
+const mic = { count: 0, windowStart: 0, lastSeq: -1, bad: 0, gaps: 0, sumRms: 0 }
+
+function frame(kind, seq, payload) {
+  const out = Buffer.alloc(8 + payload.byteLength)
+  out[0] = kind
+  out.writeUInt32LE(seq >>> 0, 4)
+  Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).copy(out, 8)
+  return out
+}
+
+function sendBinary(kind, payload) {
+  const buf = frame(kind, ttsSeq++, payload)
+  for (const ws of clients) if (ws.readyState === ws.OPEN && ws.clientKind === 'shell') ws.send(buf, { binary: true })
+}
+
+/** Quiet sine tone (default 0.4 s, 440 Hz, -30 dBFS) streamed as 100 ms chunks, faster than real time like TTS. */
+async function sendTone({ seconds = 0.4, freq = 440, amplitude = 0.03 } = {}) {
+  seconds = Math.min(Math.max(seconds, 0.05), 5)
+  amplitude = Math.min(Math.max(amplitude, 0), 0.1)
+  const total = Math.round(seconds * TTS_RATE)
+  const fade = Math.round(0.01 * TTS_RATE)
+  const chunk = TTS_RATE / 10
+  const gen = ++ttsGeneration
+  ttsStartedAt = Date.now()
+  console.log(`[mock] TTS tone: ${seconds}s ${freq} Hz in ${Math.ceil(total / chunk)} chunks`)
+  for (let start = 0; start < total; start += chunk) {
+    if (gen !== ttsGeneration) return // flushed
+    const n = Math.min(chunk, total - start)
+    const pcm = new Int16Array(n)
+    for (let i = 0; i < n; i++) {
+      const k = start + i
+      const env = Math.min(1, k / fade, (total - k) / fade)
+      pcm[i] = Math.round(Math.sin((2 * Math.PI * freq * k) / TTS_RATE) * amplitude * env * 32767)
+    }
+    // Odd-length chunk boundaries on purpose: the shell must carry the split sample.
+    const bytes = new Uint8Array(pcm.buffer)
+    if (start === 0 && bytes.length > 3) {
+      sendBinary(0x02, bytes.subarray(0, bytes.length - 1))
+      sendBinary(0x02, bytes.subarray(bytes.length - 1))
+    } else {
+      sendBinary(0x02, bytes)
+    }
+    await sleep(30)
+  }
+}
+
+function onMicFrame(buf) {
+  const now = Date.now()
+  const ok = buf.length === 648 && buf[0] === 0x01 && buf[1] === 0 && buf[2] === 0 && buf[3] === 0
+  if (!ok) {
+    mic.bad++
+    if (mic.bad <= 5) console.warn(`[mock] bad mic frame: ${buf.length} bytes, kind ${buf[0]}, reserved ${buf[1]},${buf[2]},${buf[3]}`)
+    return
+  }
+  const seq = buf.readUInt32LE(4)
+  if (mic.lastSeq >= 0 && seq !== ((mic.lastSeq + 1) >>> 0)) mic.gaps++
+  mic.lastSeq = seq
+  let sumSq = 0
+  for (let i = 8; i < 648; i += 2) {
+    const v = buf.readInt16LE(i) / 32768
+    sumSq += v * v
+  }
+  mic.sumRms += Math.sqrt(sumSq / 320)
+  if (mic.count % 50 === 0) mic.windowStart = now
+  mic.count++
+  if (mic.count % 50 === 0) {
+    const secs = (now - mic.windowStart) / 1000
+    const rate = secs > 0 ? (49 / secs).toFixed(1) : '?'
+    const dbfs = (20 * Math.log10(Math.max(1e-6, mic.sumRms / 50))).toFixed(1)
+    console.log(`[mock] mic frames: ${mic.count} total, ${rate}/s, 648 bytes (8 header + 640 PCM), seq ${seq}, gaps ${mic.gaps}, bad ${mic.bad}, avg level ${dbfs} dBFS`)
+    mic.sumRms = 0
+  }
+}
+
 // ------------------------------------------------------------------ RPC
 
 class RpcError extends Error {
@@ -314,13 +402,14 @@ class RpcError extends Error {
 }
 
 function validateSettings(patch) {
-  const allowed = ['speed', 'narration', 'max_long_edge', 'model']
+  const allowed = ['speed', 'narration', 'max_long_edge', 'model', 'effort', 'voice', 'wake_word']
   for (const k of Object.keys(patch ?? {})) if (!allowed.includes(k)) throw new RpcError(-32602, `unknown setting ${k}`)
   const next = { ...settings, ...patch }
   if (!['watch', 'normal', 'fast'].includes(next.speed)) throw new RpcError(-32602, 'bad speed')
   if (!['off', 'brief', 'detailed'].includes(next.narration)) throw new RpcError(-32602, 'bad narration')
   if (!(next.max_long_edge >= 640 && next.max_long_edge <= 1920)) throw new RpcError(-32602, 'max_long_edge must be between 640 and 1920')
   next.max_long_edge = Math.round(next.max_long_edge)
+  if (typeof next.voice !== 'boolean' || typeof next.wake_word !== 'boolean') throw new RpcError(-32602, 'voice and wake_word must be booleans')
   return next
 }
 
@@ -382,6 +471,22 @@ const methods = {
     return null
   },
   'ui.replay': () => null,
+  'audio.playback': (p) => {
+    const since = ttsStartedAt ? `${Date.now() - ttsStartedAt} ms after the first TTS frame` : 'no TTS sent yet'
+    console.log(`[mock] audio.playback playing=${p?.playing} (${since})`)
+    return null
+  },
+  // Mock-only audio helpers.
+  'mock.tts': (p) => {
+    void sendTone(p ?? {})
+    return null
+  },
+  'mock.flush': () => {
+    ttsGeneration++
+    sendBinary(0x03, new Uint8Array(0))
+    console.log(`[mock] flush sent${ttsStartedAt ? ` ${Date.now() - ttsStartedAt} ms after the first TTS frame` : ''}`)
+    return null
+  },
   // Mock-only helpers for visual testing.
   'mock.event': (p) => {
     broadcast(p.method, p.params)
@@ -397,7 +502,10 @@ wss.on('connection', (ws) => {
   let authed = false
   const helloTimer = setTimeout(() => ws.close(4401, 'hello required'), 5000)
   ws.on('message', async (data, isBinary) => {
-    if (isBinary) return // Phase 7 audio: ignored by the mock
+    if (isBinary) {
+      if (authed) onMicFrame(Buffer.isBuffer(data) ? data : Buffer.concat(data))
+      return
+    }
     let msg
     try {
       msg = JSON.parse(data.toString())
@@ -407,11 +515,13 @@ wss.on('connection', (ws) => {
     }
     if (!authed) {
       clearTimeout(helloTimer)
-      if (msg?.type !== 'hello' || msg.token !== token) {
+      if (msg?.type !== 'hello' || typeof msg.token !== 'string' || !msg.token) {
         ws.close(4401, 'unauthorized')
         return
       }
       authed = true
+      // Any token is accepted and treated as privileged (the real engine distinguishes the shell token).
+      ws.clientKind = msg.client ?? 'client'
       clients.add(ws)
       console.log(`[mock] ${msg.client ?? 'client'} connected`)
       ws.send(JSON.stringify({ type: 'welcome', version: VERSION, state, monitors, settings }))

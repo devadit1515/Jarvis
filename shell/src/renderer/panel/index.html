@@ -47,6 +47,26 @@
 
       <section id="view-settings" class="view view--settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
         <form id="settings" class="settings">
+          <fieldset id="voice-group" class="field voice">
+            <legend class="field__label">Voice</legend>
+            <label class="switch">
+              <span class="switch__text">
+                <span class="switch__title">Talk to Jarvis</span>
+                <span class="field__hint">Opens the microphone. Hold Ctrl+Win to talk.</span>
+              </span>
+              <input id="voice" name="voice" type="checkbox" role="switch" />
+              <span class="switch__track" aria-hidden="true"></span>
+            </label>
+            <label class="switch">
+              <span class="switch__text">
+                <span class="switch__title">Wake word</span>
+                <span class="field__hint">Start listening when you say "Hey Jarvis".</span>
+              </span>
+              <input id="wake-word" name="wake_word" type="checkbox" role="switch" />
+              <span class="switch__track" aria-hidden="true"></span>
+            </label>
+            <p id="mic-status" class="voice__status" role="status"></p>
+          </fieldset>
           <fieldset class="field">
             <legend class="field__label">Speed</legend>
             <p class="field__hint">How fast the cursor moves. Watch is slow enough to follow by eye.</p>

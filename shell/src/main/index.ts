@@ -1,7 +1,8 @@
 import { app, ipcMain, screen, type IpcMainInvokeEvent } from 'electron'
 import { resolve } from 'node:path'
 import { Channels, type ControlAction, type Result } from '../shared/ipc'
-import type { RpcMethod, RpcMethods, Settings } from '../shared/protocol'
+import { RpcErrorCode, type RpcMethod, type RpcMethods, type Settings } from '../shared/protocol'
+import { AudioBridge } from './audio'
 import { ShellBridge } from './bridge'
 import { LOCAL_ERROR_CODE, RpcCallError } from './engineClient'
 import { EngineSupervisor } from './engineSupervisor'
@@ -21,7 +22,9 @@ if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) {
 }
 
 function main(): void {
-  hardenSecurity()
+  // Media permission is granted only to the audio window, which is created below.
+  let audio: AudioBridge | null = null
+  hardenSecurity((wc) => wc !== null && audio?.webContents === wc)
 
   const attach = process.env.JARVIS_ATTACH === '1'
   const runtimeFile = process.env.JARVIS_RUNTIME_FILE || platform().defaultRuntimeFile()
@@ -47,6 +50,10 @@ function main(): void {
       return { ok: true, value }
     } catch (err) {
       const code = err instanceof RpcCallError ? err.code : LOCAL_ERROR_CODE
+      if (code === RpcErrorCode.NotPrivileged) {
+        const what = method === 'ui.answer' ? 'answers' : 'this request'
+        return { ok: false, error: { code, message: `Attached engines can't accept ${what}; start the engine from the shell.` } }
+      }
       return { ok: false, error: { code, message: (err as Error).message } }
     }
   }
@@ -56,6 +63,29 @@ function main(): void {
     if (action === 'resume') return call('control.resume', undefined)
     return call('control.kill', undefined)
   }
+
+  // ---------------------------------------------------------------- audio (Phase 7)
+  let playbackWarned = false
+  audio = new AudioBridge({
+    sendBinary: (frame) => client.sendBinary(frame),
+    connected: () => client.connected,
+    reportPlayback: (playing) => {
+      void call('audio.playback', { playing }).then((res) => {
+        if (res.ok || playbackWarned) return
+        playbackWarned = true
+        console.warn(`[audio] audio.playback rejected: ${res.error.message}`)
+      })
+    },
+    onLevel: (level) => b.micLevel(level),
+    onStatus: (status) => {
+      panel.send({ type: 'audio', audio: status })
+      b.setMicUnavailable(status.micUnavailable)
+    }
+  })
+  const audioBridge = audio
+  client.audioSink = audioBridge
+  b.onSettings = (settings) => audioBridge.setVoice(settings.voice)
+  b.onConnection = () => audioBridge.onConnection()
 
   // ---------------------------------------------------------------- engine wiring
   client.on('event', (name, params) => b.handleEvent(name, params))
@@ -112,6 +142,7 @@ function main(): void {
   // ---------------------------------------------------------------- IPC: panel
   ipcMain.handle(Channels.panelStatus, () => supervisor.status)
   ipcMain.handle(Channels.panelHistory, () => b.getHistory())
+  ipcMain.handle(Channels.panelAudioStatus, () => audioBridge.status)
   ipcMain.handle(Channels.panelSubmit, async (_e, text: unknown) => {
     if (typeof text !== 'string' || !text.trim()) return badParams()
     b.addHistory('user', text.trim())
@@ -143,6 +174,7 @@ function main(): void {
 
   // ---------------------------------------------------------------- lifecycle
   overlays.start()
+  audioBridge.start()
   void supervisor.start()
 
   // A second launch opens the panel; `--quit` asks the running instance to exit cleanly.
@@ -161,6 +193,7 @@ function main(): void {
     panel.setQuitting()
     unregisterShortcuts()
     supervisor.stop()
+    audioBridge.destroy()
     overlays.destroy()
     tray.destroy()
   })
@@ -178,6 +211,8 @@ function sanitizeSettingsPatch(patch: unknown): Partial<Settings> | null {
   if (p.narration === 'off' || p.narration === 'brief' || p.narration === 'detailed') out.narration = p.narration
   if (typeof p.max_long_edge === 'number' && Number.isFinite(p.max_long_edge)) out.max_long_edge = Math.round(p.max_long_edge)
   if (typeof p.model === 'string' && p.model.trim()) out.model = p.model.trim()
+  if (typeof p.voice === 'boolean') out.voice = p.voice
+  if (typeof p.wake_word === 'boolean') out.wake_word = p.wake_word
   return Object.keys(out).length ? out : null
 }
 

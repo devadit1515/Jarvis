@@ -15,7 +15,8 @@ const api: PanelApi = {
   getSettings: () => ipcRenderer.invoke(Channels.panelSettingsGet),
   setSettings: (patch) => ipcRenderer.invoke(Channels.panelSettingsSet, patch),
   control: (action) => ipcRenderer.invoke(Channels.panelControl, action),
-  cursorTest: () => ipcRenderer.invoke(Channels.panelCursorTest)
+  cursorTest: () => ipcRenderer.invoke(Channels.panelCursorTest),
+  audioStatus: () => ipcRenderer.invoke(Channels.panelAudioStatus)
 }
 
 contextBridge.exposeInMainWorld('jarvis', api)

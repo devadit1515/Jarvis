@@ -3,7 +3,7 @@
 import { app, session, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 
-export function loadRenderer(win: BrowserWindow, page: 'overlay' | 'panel'): void {
+export function loadRenderer(win: BrowserWindow, page: 'overlay' | 'panel' | 'audio'): void {
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (!app.isPackaged && devUrl) void win.loadURL(`${devUrl}/${page}/index.html`)
   else void win.loadFile(join(__dirname, `../renderer/${page}/index.html`))
@@ -15,11 +15,25 @@ function isAppUrl(url: string): boolean {
   return url.startsWith('file://')
 }
 
-/** No remote content anywhere: deny new windows, foreign navigation, webviews and permissions. */
-export function hardenSecurity(): void {
-  // Phase 7 will allow 'media' for the audio renderer only.
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
-  session.defaultSession.setPermissionCheckHandler(() => false)
+function isAudioPage(url: string | undefined): boolean {
+  return !!url && isAppUrl(url) && /\/audio\/index\.html(?:[?#].*)?$/.test(url)
+}
+
+/**
+ * No remote content anywhere: deny new windows, foreign navigation, webviews and
+ * permissions. The single exception is audio-only 'media' (microphone) for the
+ * hidden audio window, identified by its webContents and its page URL.
+ */
+export function hardenSecurity(isAudioContents: (wc: Electron.WebContents | null) => boolean): void {
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== 'media' || !isAudioContents(wc) || !isAudioPage(details.requestingUrl ?? wc.getURL())) return callback(false)
+    const types = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? []
+    callback(types.length > 0 && types.every((t) => t === 'audio'))
+  })
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    if (permission !== 'media' || !isAudioContents(wc) || !isAudioPage(wc?.getURL())) return false
+    return (details as { mediaType?: string }).mediaType !== 'video'
+  })
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     const ok =
       isAppUrl(details.url) ||

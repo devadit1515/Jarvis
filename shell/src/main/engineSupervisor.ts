@@ -38,6 +38,7 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
   private child: ChildProcess | null = null
   private port: number | null = null
   private token = ''
+  private shellToken = ''
   private stopping = false
   private restartAttempt = 0
   private connectLoopId = 0
@@ -70,6 +71,11 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
     return this._status
   }
 
+  /** True when we spawned the engine and authenticated with the shell token. */
+  get privileged(): boolean {
+    return this.opts.mode === 'spawn'
+  }
+
   /** Engine agent state as last reported (kept here so tray and panel agree). */
   setAgentState(state: AgentState, reason: string | null): void {
     this.setStatus({ state, reason })
@@ -97,6 +103,10 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
   private async spawnEngine(): Promise<void> {
     this.port = await freePort()
     this.token = randomBytes(32).toString('base64url')
+    // Second secret, handed only to our child and never written to disk or logged. A hello with
+    // it marks this connection privileged (card answers, resume, settings, audio.playback, input).
+    // runtime.json's token stays readable by any local process, so attach mode is unprivileged.
+    this.shellToken = randomBytes(32).toString('base64url')
     const engineDir = join(this.opts.repoRoot, 'engine')
     // JARVIS_WATCH_STDIN: the engine exits when our end of its stdin pipe closes, so a crashed or
     // force-killed shell never leaves an orphaned engine holding the input hooks.
@@ -104,6 +114,7 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
       ...process.env,
       JARVIS_PORT: String(this.port),
       JARVIS_TOKEN: this.token,
+      JARVIS_SHELL_TOKEN: this.shellToken,
       JARVIS_WATCH_STDIN: '1',
       PYTHONUNBUFFERED: '1'
     }
@@ -180,10 +191,11 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
           const info = await readRuntime(this.opts.runtimeFile)
           this.port = info.port
           this.token = info.token
+          this.shellToken = ''
         }
         if (this.port == null) throw new Error('no port yet')
         this.setStatus({ phase: 'connecting', port: this.port })
-        const welcome = await this.client.connect(this.port, this.token)
+        const welcome = await this.client.connect(this.port, this.shellToken || this.token)
         if (this.stopping || loopId !== this.connectLoopId) {
           this.client.close()
           return
@@ -212,7 +224,7 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
     this.setStatus({
       phase: 'connected',
       version: welcome.version ?? null,
-      detail: this.opts.mode === 'attach' ? 'Attached' : 'Engine running',
+      detail: connectedDetail(this.opts.mode, welcome.privileged),
       state: welcome.state ?? 'idle',
       reason: null
     })
@@ -259,6 +271,13 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
     this._status = next
     if (changed) this.emit('status', next)
   }
+}
+
+function connectedDetail(mode: 'spawn' | 'attach', privileged: boolean | undefined): string {
+  if (mode === 'spawn') return privileged === false ? 'Engine running, but it did not accept the shell token' : 'Engine running'
+  return privileged === false
+    ? "Attached (read-only: answers, tasks and settings need an engine started by the shell)"
+    : 'Attached'
 }
 
 function freePort(): Promise<number> {

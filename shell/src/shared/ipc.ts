@@ -27,7 +27,9 @@ export const Channels = {
   panelSettingsGet: 'panel:settings-get',
   panelSettingsSet: 'panel:settings-set',
   panelControl: 'panel:control',
-  panelCursorTest: 'panel:cursor-test'
+  panelCursorTest: 'panel:cursor-test',
+  panelAudioStatus: 'panel:audio-status',
+  audioPort: 'audio:port'
 } as const
 
 export interface DipRect {
@@ -64,6 +66,8 @@ export interface OverlaySnapshot {
   connected: boolean
   activeDisplayId: number
   cursor: DipPoint | null
+  voice: boolean
+  micUnavailable: boolean
 }
 
 export type OverlayMessage =
@@ -80,6 +84,9 @@ export type OverlayMessage =
   | { type: 'orb'; mode: OrbMode; level: number }
   | { type: 'activeDisplay'; displayId: number }
   | { type: 'connection'; connected: boolean }
+  | { type: 'voice'; enabled: boolean; unavailable: boolean }
+  /** Live mic RMS (0-1), ~20 Hz, only while the engine's orb mode is listening. */
+  | { type: 'micLevel'; level: number }
 
 export type ConnectionPhase = 'connecting' | 'connected' | 'disconnected' | 'stopped'
 
@@ -91,6 +98,16 @@ export interface EngineStatus {
   detail: string
   state: AgentState
   reason: string | null
+}
+
+export interface AudioStatus {
+  /** Engine settings carry `voice`; false on engines without voice support. */
+  supported: boolean
+  micOpen: boolean
+  /** The last attempt failed (denied / no response / no device); cleared when Voice is toggled on again. */
+  micUnavailable: boolean
+  playing: boolean
+  error: string | null
 }
 
 export interface HistoryItem {
@@ -105,6 +122,7 @@ export type PanelMessage =
   | { type: 'partial'; text: string | null }
   | { type: 'settings'; settings: Settings }
   | { type: 'focusInput' }
+  | { type: 'audio'; audio: AudioStatus }
 
 export type ControlAction = 'pause' | 'resume' | 'kill'
 
@@ -129,4 +147,20 @@ export interface PanelApi {
   setSettings(patch: Partial<Settings>): Promise<Result<Settings>>
   control(action: ControlAction): Promise<Result<null>>
   cursorTest(): Promise<Result<null>>
+  audioStatus(): Promise<AudioStatus>
 }
+
+// ------------------------------------------------------------------ audio window <-> main
+// Carried over a MessageChannelMain port (binary payloads as ArrayBuffers, never JSON).
+
+export type AudioToMain =
+  | { t: 'mic'; pcm: ArrayBuffer; rms: number }
+  | { t: 'playback'; playing: boolean }
+  /** `unavailable`: denied, timed out or missing; main waits for Voice to be toggled on again before retrying. */
+  | { t: 'mic-state'; open: boolean; error: string | null; unavailable: boolean }
+
+export type MainToAudio =
+  | { t: 'tts'; pcm: Uint8Array }
+  | { t: 'flush' }
+  /** `fake`: JARVIS_FAKE_MIC=1 test source (quiet oscillator) instead of the real mic. */
+  | { t: 'mic'; on: boolean; fake?: boolean }

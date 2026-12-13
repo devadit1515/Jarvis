@@ -458,6 +458,42 @@ body.is-primary .orb {
   opacity: 0.55;
 }
 
+.orb__muted {
+  opacity: 0;
+}
+
+/* Voice off: a small slashed badge on the orb's corner (the mic is closed). */
+.orb--muted .orb__muted {
+  inset: auto -3px -3px auto;
+  width: 13px;
+  height: 13px;
+  opacity: 1;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  transition: opacity 200ms ease;
+}
+
+.orb--muted .orb__muted::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 1.5px;
+  width: 1.5px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--danger);
+  transform: rotate(45deg);
+}
+
+/* Voice on but the mic could not be opened: amber badge instead of the neutral one. */
+.orb--mic-unavailable .orb__muted {
+  border-color: rgba(255, 176, 46, 0.7);
+}
+
+.orb--mic-unavailable .orb__muted::after {
+  background: var(--amber);
+}
+
 .orb--offline .orb__core {
   opacity: 0.6;
   background: #6f7a89;

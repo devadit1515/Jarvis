@@ -33,6 +33,10 @@ export class ShellBridge {
   private partial: string | null = null
 
   onStateChange: (state: AgentState, reason: string | null) => void = () => undefined
+  onSettings: (settings: Settings) => void = () => undefined
+  onConnection: (connected: boolean) => void = () => undefined
+  private voice = false
+  private micUnavailable = false
 
   constructor(
     private readonly overlays: OverlayManager,
@@ -49,7 +53,9 @@ export class ShellBridge {
       orb: this.orb,
       connected: this.connected,
       activeDisplayId: this.activeDisplayId,
-      cursor: this.cursor
+      cursor: this.cursor,
+      voice: this.voice,
+      micUnavailable: this.micUnavailable
     }
   }
 
@@ -72,6 +78,7 @@ export class ShellBridge {
     if (this.connected === connected) return
     this.connected = connected
     this.overlays.broadcast({ type: 'connection', connected })
+    this.onConnection(connected)
     if (!connected) {
       // Nothing is in control without an engine: drop the border, cards and orb state.
       this.applyState('idle', null)
@@ -91,6 +98,24 @@ export class ShellBridge {
   setSettings(settings: Settings): void {
     this.settings = settings
     this.panel.send({ type: 'settings', settings })
+    const voice = settings.voice === true
+    if (voice !== this.voice) {
+      this.voice = voice
+      this.overlays.broadcast({ type: 'voice', enabled: voice, unavailable: this.micUnavailable })
+    }
+    this.onSettings(settings)
+  }
+
+  setMicUnavailable(unavailable: boolean): void {
+    if (unavailable === this.micUnavailable) return
+    this.micUnavailable = unavailable
+    this.overlays.broadcast({ type: 'voice', enabled: this.voice, unavailable })
+  }
+
+  /** Live mic level from the audio window; only animates the orb while the engine says it is listening. */
+  micLevel(level: number): void {
+    if (this.orb.mode !== 'listening' && level > 0) return
+    this.overlays.sendTo(this.overlays.primaryId(), { type: 'micLevel', level })
   }
 
   applyState(state: AgentState, reason: string | null): void {
