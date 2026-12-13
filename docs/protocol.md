@@ -16,10 +16,14 @@ The first message on every connection must be a hello. Anything else, or a wrong
 { "type": "hello", "token": "…", "client": "shell" }
 ```
 
-`client` is one of `shell`, `cli`, `mcp`. The engine answers:
+`client` is one of `shell`, `cli`, `mcp`; it is informational only.
+
+There are two tokens. The runtime token in `runtime.json` is readable by any local process (Claude Code included), so it grants only unprivileged access. When the shell spawns the engine it also passes `JARVIS_SHELL_TOKEN`, which is never written to disk. A hello with that token makes the connection **privileged**. Only privileged connections may call `input.*` (raw input that bypasses the policy gate), `ui.answer`, `ui.replay`, `control.resume`, `settings.set`, `secrets.set_api_key`, `audio.playback` and `task.submit`. Anything else gets error `-32003`. When no privileged client is connected, confirmation and handoff cards fall back to a native Windows dialog that only a real click can answer.
+
+The engine answers:
 
 ```json
-{ "type": "welcome", "version": "0.1.0", "state": "idle", "monitors": [ … ], "settings": { … } }
+{ "type": "welcome", "privileged": true, "version": "0.1.0", "state": "idle", "monitors": [ … ], "settings": { … } }
 ```
 
 ## Requests
@@ -30,7 +34,9 @@ After the welcome, text frames carry JSON-RPC 2.0. Requests have an `id`; the en
 { "jsonrpc": "2.0", "id": 7, "method": "input.click", "params": { "x": 640, "y": 400 } }
 ```
 
-Error codes: `-32601` unknown method, `-32602` bad params, `-32000` action failed, `-32001` interrupted (user took over or kill switch), `-32002` blocked by safety policy.
+Error codes: `-32601` unknown method, `-32602` bad params, `-32000` action failed, `-32001` interrupted (user took over or kill switch), `-32002` blocked by safety policy, `-32003` not allowed on this connection (privileged method).
+
+Direct actions (`input.*`, and the MCP surface below) are refused while the user has taken over, for 2 s after any physical input, and after the kill switch until the user resumes with Ctrl+Alt+Enter.
 
 All coordinates are **physical virtual-desktop pixels**. Monitors left of or above the primary have negative coordinates.
 
@@ -58,6 +64,12 @@ All coordinates are **physical virtual-desktop pixels**. Monitors left of or abo
 | `task.cancel` | | `null`; same as `control.kill` |
 | `secrets.set_api_key` | `{key}` | `{has_key}`; stored in Windows Credential Manager |
 | `secrets.status` | | `{has_key}` |
+| `computer.act` | `{action, input}` | policy-gated computer-toolset action in screenshot coordinates (MCP shim) |
+| `shortcut.run` | `{name, input}` | `launch_app`, `media_control`, `now_playing`, `youtube_play`, `spotify_search` |
+| `uia.snapshot` / `uia.act` | `{}` / `{id, action, value}` | UI Automation |
+| `browser.run` | `{name, input}` | `browser_snapshot`, `browser_click`, `browser_type`, `browser_navigate` |
+| `link.open` | `{url}` | open an allowed link |
+| `ui.confirm` / `ui.handoff` / `ui.narrate` | | cards and captions requested by the MCP client |
 
 `speed` is `watch`, `normal` or `fast`. `button` is `left`, `right` or `middle`.
 
