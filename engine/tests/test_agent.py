@@ -61,7 +61,7 @@ class Inspector:
 @pytest.fixture
 def make():
     def _make(*responses, inspector=None, answers=None):
-        engine = Engine(FakeDriver(), FakeScreen(), None, settings=Settings(speed="fast"), persist_settings=False)
+        engine = Engine(FakeDriver(), FakeScreen(), None, settings=Settings(speed="fast", api_billing_ok=True), persist_settings=False)
         events = []
         answers = list(answers or [])
 
@@ -730,3 +730,11 @@ async def test_browser_type_stops_when_field_lacks_focus(make):
     await run(rig)
     assert "focus" in last_results(rig, 2)[0]["content"]
     assert not any(e[0] == "char" for e in rig.driver.log)
+
+
+async def test_billing_lock_blocks_every_task(make):
+    rig = make(resp(text("never")))
+    rig.engine.settings.api_billing_ok = False
+    assert await rig.agent.submit("open notepad") == ""
+    assert rig.caller.calls == []  # nothing reached the model
+    assert any("paid Claude API" in c for c in captions(rig))

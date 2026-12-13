@@ -50,21 +50,24 @@
       <!-- 2. Claude access -->
       <section class="step" data-step="1" aria-labelledby="t1" hidden>
         <h1 id="t1">Connect to Claude</h1>
-        <p class="lead">Jarvis needs access to Claude to understand your screen and your requests.</p>
+        <p class="lead">Use Jarvis from Claude Code. It runs on your Claude plan, with no extra bill.</p>
         <div class="option">
-          <h2>Recommended: sign in with the Claude Console</h2>
-          <p>Open a terminal and run this command, then follow the sign-in page it opens.</p>
+          <h2>Recommended: Claude Code</h2>
+          <p>Run this once in a terminal, then ask Claude Code to do things on your desktop. The overlay, cards and safety checks all work; voice doesn't.</p>
+          <div class="code">
+            <code>claude mcp add jarvis -- uv run --project "C:\Devadit local\Jarvis\engine" jarvis-mcp</code>
+          </div>
+        </div>
+        <div class="option">
+          <h2>Optional, costs extra: Jarvis's own brain</h2>
+          <p>Typed and spoken requests in Jarvis itself use the paid Claude API, which is billed separately from a Claude plan. It is switched off, and stays off until you set <code>"api_billing_ok": true</code> in <code>%APPDATA%\Jarvis\settings.json</code>. Adding a key below doesn't turn it on.</p>
           <div class="code">
             <code>ant auth login</code>
             <button id="copy-login" type="button" class="btn btn--ghost btn--small">Copy</button>
           </div>
-        </div>
-        <div class="option">
-          <h2>Or paste an API key</h2>
-          <p>It is stored in Windows Credential Manager, not in a file.</p>
           <form id="key-form" class="key">
-            <input id="api-key" type="password" class="input" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="API key" />
-            <button id="save-key" type="submit" class="btn btn--primary">Save key</button>
+            <input id="api-key" type="password" class="input" autocomplete="off" spellcheck="false" placeholder="sk-ant-… (optional, billed separately)" aria-label="API key" />
+            <button id="save-key" type="submit" class="btn btn--ghost">Save key</button>
           </form>
         </div>
         <p id="key-state" class="note" role="status"></p>

@@ -79,6 +79,10 @@ Limits compared with the voice app: coordinate grounding is weaker without the n
 
 `uv run python engine/evals/mcp_smoke.py` exercises the MCP path end to end without Claude Code (read-only: nothing is clicked).
 
+## Billing
+
+Claude Code mode runs on your Claude plan. Jarvis's own brain (typed and spoken requests in the panel, and the evals) calls the paid Claude API, which is billed separately. It is **off by default**: every request is refused, before anything is sent, until `"api_billing_ok": true` is set in `%APPDATA%\Jarvis\settings.json`. Saving an API key or signing in with `ant auth login` does not turn it on.
+
 ## Safety controls
 
 - **Takeover:** touch the mouse or keyboard and Jarvis stops within one motion step. Only physical input counts; Jarvis's own injected input is ignored.

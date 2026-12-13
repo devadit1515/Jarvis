@@ -40,6 +40,10 @@ ESCALATION_MODEL = "claude-opus-5-5"
 _ASKED_TO_REMEMBER = re.compile(
     r"\b(remember|from now on|note that|keep in mind|don'?t forget|make a note|save (?:that|this))\b", re.I
 )
+BILLING_OFF_MESSAGE = (
+    "My own brain uses the paid Claude API, which is switched off so you're never billed beyond your plan. "
+    "Use me from Claude Code instead."
+)
 HALT_TEXT = "Not executed: an earlier computer action in this turn failed."
 ALLOWED_URL_SCHEMES = {"http", "https", "spotify", "ms-settings", "mailto"}
 
@@ -106,6 +110,10 @@ class Agent:
 
     async def submit(self, text: str, echo_caption: bool = True) -> str:
         """Start a task. A new request supersedes one still running."""
+        if not getattr(self.engine.settings, "api_billing_ok", False):
+            # hard stop: no request ever reaches the paid API unless the user opted in
+            self.narrator.say(BILLING_OFF_MESSAGE)
+            return ""
         self._loop = asyncio.get_running_loop()
         self.engine.control.locked_out = False  # a new request from the user (panel or voice) re-enables actions
         if self.busy:
