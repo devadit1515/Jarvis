@@ -3,7 +3,7 @@
 import { BrowserWindow, screen } from 'electron'
 import { join } from 'node:path'
 import { Channels, type SetupMessage } from '../shared/ipc'
-import { loadRenderer } from './windows'
+import { appIcon, loadRenderer } from './windows'
 
 export class SetupWindow {
   private win: BrowserWindow | null = null
@@ -66,6 +66,7 @@ export class SetupWindow {
     const width = 620
     const height = Math.min(800, wa.height - 40)
     const win = new BrowserWindow({
+      icon: appIcon(),
       width,
       height,
       x: wa.x + Math.round((wa.width - width) / 2),

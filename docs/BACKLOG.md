@@ -27,6 +27,14 @@ Things to add or improve later, roughly in order of value. None of this is neede
 - **OmniParser v2** grounding for canvas and custom-drawn apps where UI Automation sees nothing.
 - **Spotify Web API** to play a track directly by ID (needs Spotify Premium and a developer app). Today Jarvis opens a search and clicks the top result.
 - **Smarter `wait_for`:** wait for an element to appear (UIA or DOM), not just a window title or now-playing text.
+- **Reflex mode for real-time tasks** such as Chrome's dinosaur game and similar "react when something appears" jobs. The normal loop (screenshot, think, act) takes seconds per step, far too slow for games that need reactions within about 100 ms. Instead, Claude looks at the screen once and sets up a small local controller, which then runs on its own at about 60 frames a second with no model calls. Design:
+  - **Rules:** each rule says "if this zone fills with something unlike the background, press this key", optionally holding the key for a set time.
+  - **Background:** taken fresh every frame as the most common colour, so night mode and dark themes work.
+  - **Speed-ups:** zones drift further ahead over time as the game gets faster.
+  - **Endless play:** a restart rule presses a key when the scene freezes after a crash.
+  - **Runner preset:** builds the zones from the player's box and the ground line, so it works for any runner game, not just the dinosaur.
+  - **Safety:** an allowlist of keys (no Enter, Tab, Win, Alt or Ctrl), a time cap, stop as soon as the focused window changes, stop on takeover or the kill switch, release every held key on exit, and one policy check at the start.
+  - **Testing:** an original synthetic runner game in numpy, rather than a copy of the dinosaur game, so the controller can be tested without touching the desktop.
 
 ## Safety
 
@@ -41,4 +49,4 @@ Things to add or improve later, roughly in order of value. None of this is neede
 - **Bundled offline engine** (PyInstaller or a prebuilt environment), so first launch doesn't need to download Python and dependencies.
 - **Trajectory viewer** in the panel for replaying past tasks step by step.
 - **macOS port** behind `engine/jarvis/platform/` (input, screen, accessibility tree, hooks) and the shell's platform module.
-- **Rename before publishing.** "JARVIS" is Marvel IP, and `microsoft/JARVIS` already exists on GitHub.
+- **Rename before publishing.** "JARVIS" is Marvel IP, and `microsoft/JARVIS` already exists on GitHub. The app icon (`shell/build/icon.ico`, from `jarvis logo.jpg`) is arc-reactor artwork from the same franchise, so replace it with original artwork too. Both are fine for personal use.

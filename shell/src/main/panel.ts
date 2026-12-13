@@ -3,7 +3,7 @@
 import { BrowserWindow, screen } from 'electron'
 import { join } from 'node:path'
 import { Channels, type PanelMessage } from '../shared/ipc'
-import { loadRenderer } from './windows'
+import { appIcon, loadRenderer } from './windows'
 
 export class PanelWindow {
   private win: BrowserWindow | null = null
@@ -56,6 +56,7 @@ export class PanelWindow {
     const width = 440
     const height = Math.min(760, wa.height - 48)
     const win = new BrowserWindow({
+      icon: appIcon(),
       width,
       height,
       x: wa.x + wa.width - width - 24,

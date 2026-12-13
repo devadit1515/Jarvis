@@ -58,3 +58,10 @@ export function hardenSecurity(isAudioContents: (wc: Electron.WebContents | null
     })
   })
 }
+
+
+/** Window icon. The installed app uses the executable's icon (build/icon.ico via electron-builder);
+ *  in development Electron would show its own logo, so point at the same artwork. */
+export function appIcon(): string | undefined {
+  return app.isPackaged ? undefined : join(app.getAppPath(), 'build', 'icon.png')
+}
