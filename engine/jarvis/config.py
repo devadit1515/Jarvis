@@ -38,6 +38,7 @@ class Settings:
     effort: str = "medium"
     voice: bool = True
     wake_word: bool = True
+    keep_trajectories_days: int = 14
 
     def validate(self) -> None:
         Speed(self.speed)
@@ -51,6 +52,9 @@ class Settings:
             raise ValueError("max_long_edge must be between 640 and 1920")
         self.max_long_edge = int(self.max_long_edge)
         self.voice = bool(self.voice)
+        if not 1 <= int(self.keep_trajectories_days) <= 365:
+            raise ValueError("keep_trajectories_days must be between 1 and 365")
+        self.keep_trajectories_days = int(self.keep_trajectories_days)
         self.wake_word = bool(self.wake_word)
 
     def update(self, patch: dict) -> Settings:

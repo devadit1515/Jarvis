@@ -639,3 +639,38 @@ async def test_held_button_released_on_takeover(make):
     await asyncio.wait_for(rig.agent.wait(), 5)
     buttons = [e for e in rig.driver.log if e[0] == "button"]
     assert buttons[-1] == ("button", "left", False)
+
+
+# ---------------------------------------------------------------- memory and wait_for
+from jarvis.memory.store import MemoryStore
+
+
+async def test_remember_shows_up_in_next_task_context(make, tmp_path):
+    rig = make(resp(custom("remember", key="music app", value="Spotify")), resp(text("Noted.")), resp(text("Hi.")))
+    rig.agent.memory = MemoryStore(tmp_path / "m.db")
+    await run(rig, "remember that my music app is spotify")
+    await run(rig, "play something")
+    ctx = rig.caller.calls[2]["messages"][-1]["content"][0]["text"]
+    assert "music app: Spotify" in ctx
+
+
+async def test_remember_refuses_secret(make, tmp_path):
+    rig = make(resp(custom("remember", key="email password", value="hunter2")), resp(text("Ok.")))
+    rig.agent.memory = MemoryStore(tmp_path / "m.db")
+    await run(rig)
+    assert last_results(rig, 1)[0]["is_error"]
+    assert rig.agent.memory.all() == {}
+
+
+async def test_wait_for_window_title(make):
+    rig = make(resp(custom("wait_for", condition="window_title_contains", text="notepad", timeout=2)),
+               resp(text("Ready.")))  # fmt: skip
+    await run(rig)
+    assert "Notepad" in last_results(rig, 1)[0]["content"][0]["text"]
+
+
+async def test_wait_for_times_out(make):
+    rig = make(resp(custom("wait_for", condition="window_title_contains", text="spotify", timeout=0.5)),
+               resp(text("Not yet.")))  # fmt: skip
+    await run(rig)
+    assert last_results(rig, 1)[0]["is_error"]

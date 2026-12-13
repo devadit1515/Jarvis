@@ -336,6 +336,16 @@ class Engine:
         d.register("ui.confirm", confirm)
         d.register("ui.narrate", narrate)
 
+        def memory_list():
+            return agent.memory.all() if agent.memory is not None else {}
+
+        def memory_forget(key: str):
+            return {"forgotten": bool(agent.memory and agent.memory.forget(str(key)))}
+
+        d.register("memory.list", memory_list)
+        d.register("memory.forget", memory_forget)
+        d.privileged.add("memory.forget")
+
     def status(self) -> dict:
         backend = getattr(self.screen, "backend", type(self.screen).__name__)
         return {
@@ -381,6 +391,9 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
         launcher = WindowsAppLauncher()
         tree = UIATree()
         shortcuts = Shortcuts(launcher, WindowsMedia(key_tap=engine.driver.tap), launcher.open_uri)
+        from jarvis.config import app_dir
+        from jarvis.memory.store import MemoryStore
+
         engine.attach_agent(
             Agent(
                 engine,
@@ -388,6 +401,7 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
                 inspector=tree,
                 uia_tree=tree,
                 browser_bridge=BrowserBridge(),
+                memory=MemoryStore(app_dir() / "memory.db"),
                 open_url=launcher.open_uri,
                 shortcuts=shortcuts,
             )

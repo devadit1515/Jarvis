@@ -152,6 +152,28 @@ CUSTOM_TOOLS: list[dict] = [
         {"query": {"type": "string"}},
     ),
     _tool(
+        "remember",
+        "Save a lasting preference or fact the user tells you about themselves, e.g. key 'music app', value "
+        "'Spotify'. Remembered items appear in the context of future requests. Never store secrets.",
+        {"key": {"type": "string"}, "value": {"type": "string"}},
+    ),
+    _tool(
+        "forget",
+        "Delete a remembered preference by its key when the user asks you to forget it.",
+        {"key": {"type": "string"}},
+    ),
+    _tool(
+        "wait_for",
+        "Wait until something is true, checking every half second, up to timeout seconds (max 30): the "
+        "foreground window title contains some text, or what's playing contains some text. Cheaper than "
+        "repeated screenshots after launching an app or starting music.",
+        {
+            "condition": {"type": "string", "enum": ["window_title_contains", "now_playing_contains"]},
+            "text": {"type": "string"},
+            "timeout": {"type": "number"},
+        },
+    ),
+    _tool(
         "open_url",
         "Open a web address or app link with the system handler (the user's default browser for "
         "https). Supports https, http, spotify:, ms-settings:, mailto:. Faster than clicking through menus.",

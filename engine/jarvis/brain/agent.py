@@ -31,6 +31,7 @@ from jarvis.safety.inspect import TargetInspector
 log = logging.getLogger(__name__)
 
 MAX_TURNS = 60
+CONVERSATION_IDLE_RESET = 30 * 60  # seconds
 ESCALATE_AFTER_ERRORS = 2
 ESCALATE_AFTER_TURNS = 25
 ESCALATION_MODEL = "claude-opus-5-5"
@@ -59,11 +60,14 @@ class Agent:
         shortcuts=None,
         uia_tree=None,
         browser_bridge=None,
+        memory=None,
         trajectories: bool = True,
     ) -> None:
         self.engine = engine
         self.caller = caller
         self.shortcuts = shortcuts
+        self.memory = memory
+        self._last_task_end = 0.0
         self.narrator = Narrator(lambda m, p: engine._broadcast(m, p))
         self.gate = ActionGate(engine.cards)
         self.computer = ComputerTools(
@@ -141,11 +145,15 @@ class Agent:
             f"Monitors: {mon_lines}\n"
             f"Narration: {eng.settings.narration}"
         )
+        if self.memory is not None and (remembered := self.memory.context_line()):
+            ctx += f"\n{remembered}"
         return {"type": "text", "text": f"{text}\n\n<context>\n{ctx}\n</context>"}
 
     async def _run(self, text: str, task_id: str, echo_caption: bool = True) -> None:
         eng = self.engine
         control = eng.control
+        if self.messages and time.monotonic() - self._last_task_end > CONVERSATION_IDLE_RESET:
+            self.messages.clear()  # a new conversation after a long gap: cheaper, and no stale context
         control.begin_task()
         self.gate.reset()
         self.model = eng.settings.model
@@ -220,6 +228,7 @@ class Agent:
             self.narrator.orb("idle")
             traj.log("end", outcome=outcome, model=self.model)
             traj.close()
+            self._last_task_end = time.monotonic()
             control.end_task()
 
     async def _call(self, traj) -> Any:
@@ -336,6 +345,20 @@ class Agent:
             if name == "uia_snapshot":
                 return await self.uia.snapshot()
             return await self.uia.run(int(inp.get("id", 0)), str(inp.get("action", "")), str(inp.get("value", "")))
+        if name in ("remember", "forget"):
+            if self.memory is None:
+                raise ToolError("memory is not available here")
+            key = str(inp.get("key", ""))
+            if name == "forget":
+                return ToolOutput.text("Forgotten." if self.memory.forget(key) else f"Nothing was remembered as '{key}'.")
+            try:
+                self.memory.remember(key, str(inp.get("value", "")))
+            except ValueError as e:
+                raise ToolError(str(e)) from e
+            return ToolOutput.text(f"Remembered {key}.")
+        if name == "wait_for":
+            return await self._wait_for(str(inp.get("condition", "")), str(inp.get("text", "")),
+                                        float(inp.get("timeout", 10) or 10))  # fmt: skip
         if name in SHORTCUT_TOOL_NAMES:
             if self.shortcuts is None:
                 raise ToolError(f"{name} is not available here")
@@ -384,6 +407,31 @@ class Agent:
             await asyncio.sleep(0.5)
             return ToolOutput.text(f"Opened {url}. It may take a moment to load; take a screenshot to check.")
         raise ToolError(f"unknown tool {name}")
+
+    async def _wait_for(self, condition: str, text: str, timeout: float) -> ToolOutput:
+        timeout = max(0.5, min(timeout, 30.0))
+        needle = text.lower().strip()
+        if not needle:
+            raise ToolError("text must not be empty")
+        deadline = time.monotonic() + timeout
+        last = ""
+        while True:
+            self.engine.control.check()
+            if condition == "window_title_contains":
+                fg = await asyncio.to_thread(self.engine.driver.foreground_window)
+                last = fg.title if fg else ""
+            elif condition == "now_playing_contains":
+                if self.shortcuts is None:
+                    raise ToolError("media status is not available here")
+                now = await self.shortcuts.media.now_playing()
+                last = " | ".join(n.describe() for n in now)
+            else:
+                raise ToolError(f"unknown condition {condition}")
+            if needle in last.lower():
+                return ToolOutput.text(f"Done: {last}")
+            if time.monotonic() >= deadline:
+                raise ToolError(f"Still not true after {timeout:.0f}s. Currently: {last or 'nothing'}")
+            await asyncio.sleep(0.5)
 
     def _repair_dangling_tool_use(self) -> None:
         """A turn that ended on max_tokens (or a refusal) can still hold tool_use

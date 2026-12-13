@@ -84,6 +84,12 @@ def main(argv: list[str] | None = None) -> None:
     from jarvis.engine import build_windows_engine
 
     engine = build_windows_engine(with_agent=True)
+    from jarvis.config import app_dir
+    from jarvis.memory.store import prune_trajectories
+
+    removed = prune_trajectories(app_dir() / "trajectories", engine.settings.keep_trajectories_days)
+    if removed:
+        log.info("removed %d old trajectories", removed)
 
     async def run() -> None:
         stop = asyncio.Event()
