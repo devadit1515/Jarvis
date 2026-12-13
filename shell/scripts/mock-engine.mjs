@@ -17,6 +17,12 @@
 // every 50. `audio.playback` calls are logged with their timing. Mock-only RPCs:
 // `mock.tts {seconds?, freq?, amplitude?}` streams a quiet tone, `mock.flush`
 // sends a 0x03 flush. Any hello token is accepted and treated as privileged.
+//
+// Setup (Phase 9): onboarding.status, secrets.set_api_key / secrets.status,
+// voice.install (fake progress events), memory.list / memory.forget. Consent
+// starts false (MOCK_CONSENT=1 to start accepted), so task.submit emits
+// `onboarding {needed:true}` until the wizard's "I agree". `mock.onboarding
+// {chrome_remote_debugging: true, ...}` patches the onboarding status.
 
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -79,7 +85,24 @@ const at = (fx, fy, m = primary) => [Math.round(m.rect.left + m.rect.width * fx)
 
 // ------------------------------------------------------------------ state
 
-let settings = { speed: 'normal', narration: 'brief', max_long_edge: 1280, model: 'claude-sonnet-5-5', effort: 'medium', voice: false, wake_word: true }
+let settings = {
+  speed: 'normal',
+  narration: 'brief',
+  max_long_edge: 1280,
+  model: 'claude-sonnet-5-5',
+  effort: 'medium',
+  voice: false,
+  wake_word: true,
+  keep_trajectories_days: 14,
+  // MOCK_CONSENT=1 starts with first-run consent already given.
+  consent_accepted: process.env.MOCK_CONSENT === '1'
+}
+const onboard = { has_api_key: false, chrome_remote_debugging: false, voice_ready: false, voice_models_installed: false, voice_installing: false }
+const memory = new Map([
+  ['browser', 'Edge'],
+  ['music_app', 'Spotify'],
+  ['home_city', 'Pune']
+])
 let state = 'idle'
 let pauseReason = null
 let cursor = at(0.5, 0.5)
@@ -402,7 +425,7 @@ class RpcError extends Error {
 }
 
 function validateSettings(patch) {
-  const allowed = ['speed', 'narration', 'max_long_edge', 'model', 'effort', 'voice', 'wake_word']
+  const allowed = ['speed', 'narration', 'max_long_edge', 'model', 'effort', 'voice', 'wake_word', 'keep_trajectories_days', 'consent_accepted']
   for (const k of Object.keys(patch ?? {})) if (!allowed.includes(k)) throw new RpcError(-32602, `unknown setting ${k}`)
   const next = { ...settings, ...patch }
   if (!['watch', 'normal', 'fast'].includes(next.speed)) throw new RpcError(-32602, 'bad speed')
@@ -410,6 +433,8 @@ function validateSettings(patch) {
   if (!(next.max_long_edge >= 640 && next.max_long_edge <= 1920)) throw new RpcError(-32602, 'max_long_edge must be between 640 and 1920')
   next.max_long_edge = Math.round(next.max_long_edge)
   if (typeof next.voice !== 'boolean' || typeof next.wake_word !== 'boolean') throw new RpcError(-32602, 'voice and wake_word must be booleans')
+  if (typeof next.consent_accepted !== 'boolean') throw new RpcError(-32602, 'consent_accepted must be a boolean')
+  if (!(next.keep_trajectories_days >= 1 && next.keep_trajectories_days <= 365)) throw new RpcError(-32602, 'keep_trajectories_days must be between 1 and 365')
   return next
 }
 
@@ -455,6 +480,11 @@ const methods = {
   },
   'task.submit': (p) => {
     if (typeof p?.text !== 'string' || !p.text.trim()) throw new RpcError(-32602, 'text is required')
+    if (!settings.consent_accepted) {
+      // Same as the engine's consent gate: ask the shell to open the setup wizard.
+      broadcast('onboarding', { needed: true })
+      throw new RpcError(-32000, 'Finish the first-run setup in the Jarvis panel before Jarvis can act.')
+    }
     if (currentTask) throw new RpcError(-32000, 'a task is already running')
     const task = { id: `task-${++taskSeq}`, killed: false }
     currentTask = task
@@ -471,6 +501,47 @@ const methods = {
     return null
   },
   'ui.replay': () => null,
+  // Phase 9: onboarding, secrets, voice models, memory.
+  'onboarding.status': () => ({ consent_accepted: settings.consent_accepted, ...onboard }),
+  'secrets.status': () => ({ has_key: onboard.has_api_key }),
+  'secrets.set_api_key': (p) => {
+    if (typeof p?.key !== 'string' || !p.key.trim()) throw new RpcError(-32602, 'key is required')
+    // Never log the key itself.
+    console.log(`[mock] API key received (${p.key.length} characters)`)
+    onboard.has_api_key = true
+    return { has_key: true }
+  },
+  'voice.install': () => {
+    if (onboard.voice_installing) return { started: false, reason: 'already downloading' }
+    onboard.voice_installing = true
+    void (async () => {
+      // Fake download: progress over ~4 s, then loading, then done. `progress` is a mock-only extra.
+      for (let i = 0; i <= 10; i++) {
+        broadcast('voice_install', { status: 'downloading', progress: i / 10 })
+        await sleep(400)
+      }
+      broadcast('voice_install', { status: 'loading' })
+      await sleep(1000)
+      onboard.voice_installing = false
+      onboard.voice_models_installed = true
+      onboard.voice_ready = true
+      broadcast('voice_install', { status: 'done' })
+      broadcast('voice', { ready: true })
+      console.log('[mock] voice models "installed"')
+    })()
+    return { started: true }
+  },
+  'memory.list': () => Object.fromEntries(memory),
+  'memory.forget': (p) => {
+    const forgotten = memory.delete(String(p?.key))
+    console.log(`[mock] memory.forget ${p?.key}: ${forgotten}`)
+    return { forgotten }
+  },
+  'mock.onboarding': (p) => {
+    for (const k of Object.keys(onboard)) if (typeof p?.[k] === 'boolean') onboard[k] = p[k]
+    if (typeof p?.consent_accepted === 'boolean') settings.consent_accepted = p.consent_accepted
+    return { consent_accepted: settings.consent_accepted, ...onboard }
+  },
   'audio.playback': (p) => {
     const since = ttsStartedAt ? `${Date.now() - ttsStartedAt} ms after the first TTS frame` : 'no TTS sent yet'
     console.log(`[mock] audio.playback playing=${p?.playing} (${since})`)

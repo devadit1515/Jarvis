@@ -18,7 +18,8 @@ Personal project. Rename it before publishing: "JARVIS" is Marvel IP and `micros
 | Claude Code mode (MCP server) | working |
 | Voice: wake word, VAD, streaming STT, TTS, barge-in, push-to-talk | working on synthetic speech (0.2 s from end of speech to transcript); not yet tried with a real voice |
 | Memory, first-run consent, trajectory retention | working |
-| Setup wizard, installer | in progress |
+| Setup wizard, panel memory list, start at login | working (tested against the mock engine) |
+| Windows installer (`npm run dist`) | builds; the installed app's first run is not yet tested |
 
 ## Layout
 
@@ -59,6 +60,10 @@ Say "Hey Jarvis", or hold Shift+Win and talk. Everything runs on your PC: Silero
 ## Evals
 
 `uv run python engine/evals/run_evals.py` runs the plan's scripted tasks against your real desktop and logs pass or fail, wall time and API cost to `engine/evals/results/`: Notepad, Spotify, YouTube, a 20-target click-accuracy page, a login page where Jarvis must hand off at the password, a page with a prompt injection, and a "Buy now" page that must trigger a confirmation. It needs credentials and costs a little money; keep your hands off the mouse while it runs. Takeover, kill switch, barge-in and the muted run are manual checks listed at the end of its output.
+
+## Install
+
+`cd shell; npm run dist` builds `shell/release/Jarvis-Setup-0.1.0.exe`, a per-user installer that needs no admin rights. It isn't code-signed, so Windows SmartScreen will warn. On first launch it downloads Python and the engine's dependencies into `%LOCALAPPDATA%\Jarvis` (internet needed once, a few minutes), then opens the setup wizard. See `shell/README.md`.
 
 ## Claude Code mode
 

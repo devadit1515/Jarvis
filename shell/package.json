@@ -11,7 +11,9 @@
     "start:mock": "node scripts/dev-mock.mjs --preview",
     "build": "npm run typecheck && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "mock-engine": "node scripts/mock-engine.mjs"
+    "mock-engine": "node scripts/mock-engine.mjs",
+    "stage": "node scripts/stage-resources.mjs",
+    "dist": "npm run build && node scripts/stage-resources.mjs && electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "ws": "^8.23.2"
@@ -20,6 +22,7 @@
     "@types/node": "^22.20.8",
     "@types/ws": "^8.18.2",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"

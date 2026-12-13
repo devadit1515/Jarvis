@@ -45,7 +45,8 @@ export default defineConfig(({ command }) => ({
         input: {
           overlay: resolve(__dirname, 'src/preload/overlay.ts'),
           panel: resolve(__dirname, 'src/preload/panel.ts'),
-          audio: resolve(__dirname, 'src/preload/audio.ts')
+          audio: resolve(__dirname, 'src/preload/audio.ts'),
+          setup: resolve(__dirname, 'src/preload/setup.ts')
         }
       }
     }
@@ -60,7 +61,8 @@ export default defineConfig(({ command }) => ({
         input: {
           overlay: resolve(__dirname, 'src/renderer/overlay/index.html'),
           panel: resolve(__dirname, 'src/renderer/panel/index.html'),
-          audio: resolve(__dirname, 'src/renderer/audio/index.html')
+          audio: resolve(__dirname, 'src/renderer/audio/index.html'),
+          setup: resolve(__dirname, 'src/renderer/setup/index.html')
         }
       }
     }

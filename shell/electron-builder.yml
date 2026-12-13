@@ -1,0 +1,30 @@
+# Installer build: `npm run dist` (see README.md). No code signing is configured;
+# Windows SmartScreen will warn about an unknown publisher on first run.
+appId: local.jarvis.desktop
+productName: Jarvis
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+asar: true
+extraResources:
+  # Staged by scripts/stage-resources.mjs
+  - from: dist/stage/engine
+    to: engine
+  - from: dist/stage/uv.exe
+    to: uv.exe
+  - from: dist/stage/licenses
+    to: licenses
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  # Per-user install into %LOCALAPPDATA%\Programs\Jarvis; never asks for admin rights.
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  artifactName: Jarvis-Setup-${version}.${ext}
+  shortcutName: Jarvis
+  deleteAppDataOnUninstall: false

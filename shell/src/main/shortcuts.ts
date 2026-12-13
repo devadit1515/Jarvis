@@ -6,11 +6,9 @@ export interface ShortcutActions {
   togglePanel(): void
 }
 
-// TODO(Phase 7): push-to-talk on Shift+Win. Electron's globalShortcut only
-// reports key-down for a full accelerator (no key-up, no modifier-only combos),
-// so hold-to-talk needs a low-level keyboard hook. The engine already runs a
-// WH_KEYBOARD_LL hook for takeover; the cleanest option is for the engine to
-// detect Shift+Win down/up there and emit `ptt` events to the shell.
+// Push-to-talk (hold Shift+Win) is not registered here: Electron's globalShortcut
+// only reports key-down for a full accelerator, with no key-up and no
+// modifier-only combos. The engine's low-level keyboard hook detects the hold.
 export function registerShortcuts(actions: ShortcutActions): void {
   const bindings: [string, () => void][] = [
     ['Control+Alt+Shift+Backspace', actions.kill],
