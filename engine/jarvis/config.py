@@ -39,6 +39,7 @@ class Settings:
     voice: bool = True
     wake_word: bool = True
     keep_trajectories_days: int = 14
+    consent_accepted: bool = False  # first-run consent: nothing acts on the desktop until this is true
 
     def validate(self) -> None:
         Speed(self.speed)
@@ -55,6 +56,7 @@ class Settings:
         if not 1 <= int(self.keep_trajectories_days) <= 365:
             raise ValueError("keep_trajectories_days must be between 1 and 365")
         self.keep_trajectories_days = int(self.keep_trajectories_days)
+        self.consent_accepted = bool(self.consent_accepted)
         self.wake_word = bool(self.wake_word)
 
     def update(self, patch: dict) -> Settings:

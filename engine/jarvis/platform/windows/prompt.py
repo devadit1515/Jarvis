@@ -32,3 +32,20 @@ def native_prompt(kind: str, title: str, body: str = "") -> str:
     _user32.MessageBoxW(None, f"{text}\n\nAnswer in the Jarvis panel, or tell Claude.", "Jarvis",
                         MB_OKCANCEL | MB_ICONQUESTION | flags)  # fmt: skip
     return "cancel"
+
+
+CONSENT_TEXT = (
+    "Jarvis will move your real mouse and type on your real keyboard to do what you ask.\n\n"
+    "- Touch the mouse or keyboard at any time to take over; press Ctrl+Alt+Enter to let it continue.\n"
+    "- Ctrl+Alt+Shift+Backspace stops it immediately.\n"
+    "- It asks before buying, sending, deleting or installing anything, and hands passwords, codes and "
+    "CAPTCHAs to you.\n"
+    "- Screenshots of your screen are sent to Anthropic's API to decide what to do.\n\n"
+    "Allow Jarvis to control this computer?"
+)
+
+
+def native_consent() -> bool:
+    flags = MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST
+    r = _user32.MessageBoxW(None, CONSENT_TEXT, "Jarvis: first-run consent", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | flags)
+    return r == IDYES

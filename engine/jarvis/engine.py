@@ -39,12 +39,15 @@ class Engine:
         settings: Settings | None = None,
         persist_settings: bool = True,
         clipboard=None,
+        require_consent: bool = False,
     ) -> None:
         self.driver = driver
         self.screen = screen
         self.hooks = hooks
         self.settings = settings or load_settings()
         self._persist = persist_settings
+        self.require_consent = require_consent
+        self.has_shell = lambda: False  # set by the daemon: is a privileged shell connected?
         self.control = AgentControl()
         self._broadcast: Broadcast = lambda m, p: None
         self.actuator = Actuator(
@@ -105,11 +108,26 @@ class Engine:
         }
 
     # ---------------------------------------------------------- task scoping
+    async def ensure_consent(self) -> None:
+        """First-run consent gate for anything that acts on the desktop."""
+        if not self.require_consent or self.settings.consent_accepted:
+            return
+        if self.has_shell():
+            self._broadcast("onboarding", {"needed": True})
+            raise RpcError(ACTION_FAILED, "Finish the first-run setup in the Jarvis panel before Jarvis can act.")
+        from jarvis.platform.windows.prompt import native_consent
+
+        if await asyncio.to_thread(native_consent):
+            self.update_settings(consent_accepted=True)
+        else:
+            raise RpcError(ACTION_FAILED, "The user has not agreed to let Jarvis control this computer.")
+
     @contextlib.asynccontextmanager
     async def manual_action(self) -> AsyncIterator[None]:
         """Direct input calls (CLI, MCP, panel) behave like a one-step task so
         takeover and the kill switch apply. If the user has taken over, refuse
         until they resume."""
+        await self.ensure_consent()
         if self.control.state is ControlState.PAUSED:
             raise TaskPaused("the user has taken control; ask them to resume (Ctrl+Alt+Enter) first")
         if self.control.locked_out:
@@ -234,7 +252,24 @@ class Engine:
             text = str(text).strip()
             if not text:
                 raise ValueError("text is empty")
+            await self.ensure_consent()
             return {"task_id": await self.agent.submit(text)}
+
+        def onboarding_status():
+            import os
+            from pathlib import Path
+
+            from jarvis import secrets
+
+            port_file = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data" / "DevToolsActivePort"
+            return {
+                "consent_accepted": self.settings.consent_accepted,
+                "has_api_key": secrets.has_api_key(),
+                "chrome_remote_debugging": port_file.exists(),
+                "voice_ready": self.voice_binary_handler is not None,
+            }
+
+        d.register("onboarding.status", onboarding_status)
 
         d.register("task.submit", submit)
         d.register("task.cancel", self.control.kill)
@@ -371,6 +406,7 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
     from jarvis.platform.windows.input import WindowsInput, get_clipboard_text, set_clipboard_text
     from jarvis.platform.windows.screen import WindowsScreen
 
+    kw.setdefault("require_consent", True)
     engine = Engine(
         WindowsInput(),
         WindowsScreen(),

@@ -38,6 +38,7 @@ async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> N
     server = EngineServer(engine.dispatcher, token, engine.welcome, port=port, on_binary=engine.on_binary,
                           shell_token=os.environ.get("JARVIS_SHELL_TOKEN") or None)  # fmt: skip
     engine.cards.has_answerer = lambda: server.has_privileged_client
+    engine.has_shell = lambda: server.has_privileged_client
     from jarvis.platform.windows.prompt import native_prompt
 
     engine.cards.native_prompt = native_prompt

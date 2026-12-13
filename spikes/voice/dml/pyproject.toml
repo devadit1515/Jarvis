@@ -1,0 +1,16 @@
+[project]
+name = "jarvis-voice-spike-dml"
+version = "0.1.0"
+description = "Kokoro on onnxruntime-directml (Intel Arc iGPU) vs CPU, kept apart because it replaces the onnxruntime module"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "kokoro-onnx>=0.6.1",
+    "onnxruntime-directml>=1.24.4",
+    "soundfile>=0.14.0",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'win32'"]
+# kokoro-onnx depends on plain onnxruntime; both wheels ship the same
+# `onnxruntime` module, so drop the CPU one and keep the DirectML build.
+override-dependencies = ["onnxruntime; sys_platform == 'never'"]

@@ -77,3 +77,24 @@ async def test_kill_from_another_thread_resolves_pending_card():
     e.control.begin_task()
     threading.Thread(target=e.control.kill).start()
     assert await asyncio.wait_for(task, 2) == "cancel"
+
+
+async def test_consent_required_before_any_action_with_shell():
+    e = Engine(FakeDriver(), FakeScreen(), Hooks(), settings=Settings(speed="fast"), persist_settings=False,
+               require_consent=True)  # fmt: skip
+    e.has_shell = lambda: True
+    events = []
+    e.set_broadcast(lambda m, p: events.append(m))
+    r = await call(e, "input.click", {"x": 5, "y": 5})
+    assert "first-run setup" in r["error"]["message"]
+    assert "onboarding" in events
+    assert not any(x[0] == "button" for x in e.driver.log)
+    e.update_settings(consent_accepted=True)
+    r = await call(e, "input.click", {"x": 5, "y": 5})
+    assert "error" not in r
+
+
+async def test_onboarding_status_reports_consent():
+    e = make()
+    r = await call(e, "onboarding.status")
+    assert r["result"]["consent_accepted"] is False

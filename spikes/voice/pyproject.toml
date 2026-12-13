@@ -1,0 +1,21 @@
+[project]
+name = "jarvis-voice-spike"
+version = "0.1.0"
+description = "Phase 0 spike 4: local STT/TTS/VAD/wake-word benchmarks on this PC"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "faster-whisper>=1.2.1",
+    "jiwer>=4.0.0",
+    "kokoro-onnx>=0.6.1",
+    "moonshine-voice>=0.1.6",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "openwakeword>=0.6.0",
+    "soundfile>=0.14.0",
+    "soxr>=1.2.0",
+]
+
+[tool.uv]
+# Windows-only spike. Without this, the universal lock tries to satisfy
+# openwakeword's Linux-only tflite-runtime marker and falls back to 0.4.0.
+environments = ["sys_platform == 'win32'"]
