@@ -64,6 +64,7 @@ async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> N
     rt.write_text(json.dumps({"port": actual, "token": token, "pid": os.getpid(), "version": VERSION}), "utf-8")
     engine.start_hooks()
     log.info("engine %s ready (pid %d)", VERSION, os.getpid())
+    engine.start_voice = lambda: _start_voice(engine)
     voice_task = asyncio.create_task(_start_voice(engine))
     try:
         await stop.wait()

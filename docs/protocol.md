@@ -70,6 +70,10 @@ All coordinates are **physical virtual-desktop pixels**. Monitors left of or abo
 | `browser.run` | `{name, input}` | `browser_snapshot`, `browser_click`, `browser_type`, `browser_navigate` |
 | `link.open` | `{url}` | open an allowed link |
 | `ui.confirm` / `ui.handoff` / `ui.narrate` | | cards and captions requested by the MCP client |
+| `onboarding.status` | | `{consent_accepted, has_api_key, chrome_remote_debugging, voice_ready, voice_models_installed, voice_installing}` |
+| `voice.install` | | `{started}`; privileged; downloads the voice models (about 560 MB) and starts voice; progress via `voice_install` events |
+| `memory.list` / `memory.forget` | `{}` / `{key}` | remembered preferences; `forget` is privileged |
+| `audio.playback` | `{playing}` | privileged; the shell reports when TTS audio actually starts and stops |
 
 `speed` is `watch`, `normal` or `fast`. `button` is `left`, `right` or `middle`.
 
@@ -91,6 +95,9 @@ Events are JSON-RPC notifications: no `id`, the event name in `method`, the payl
 | `card_close` | `{request_id}` | remove the card |
 | `orb` | `{mode: idle\|listening\|thinking\|speaking, level?}` | orb state; `level` is 0–1 mic RMS |
 | `settings` | `Settings` | refresh the panel |
+| `onboarding` | `{needed: true}` | an action was refused because first-run consent is missing: open the setup wizard |
+| `voice` | `{ready: true}` | the voice pipeline finished loading |
+| `voice_install` | `{status: downloading\|loading\|done\|error, error?}` | model download progress |
 
 Card answers: `confirm` takes `"yes"` or `"no"`; `ask` takes one of `options` or free text; `handoff` takes `"done"` or `"cancel"`. `options` on confirm and handoff cards only label the buttons; the answer values above do not change. An ask card has no cancel; Esc does nothing on it.
 
@@ -113,10 +120,11 @@ Binary frames carry audio. Byte 0 is the kind, bytes 1–3 are reserved (zero), 
 ## Settings
 
 ```json
-{ "speed": "normal", "narration": "brief", "max_long_edge": 1280, "model": "claude-sonnet-5-5", "effort": "medium" }
+{ "speed": "normal", "narration": "brief", "max_long_edge": 1280, "model": "claude-sonnet-5-5", "effort": "medium",
+  "voice": true, "wake_word": true, "keep_trajectories_days": 14, "consent_accepted": false }
 ```
 
-`speed`: `watch` | `normal` | `fast`. `narration`: `off` | `brief` | `detailed`. `max_long_edge`: 640–1920. `model`: `claude-sonnet-5-5` | `claude-opus-5-5`. `effort`: `low` | `medium` | `high` | `xhigh` | `max`.
+`voice`, `wake_word`: booleans. `keep_trajectories_days`: 1–365. `consent_accepted`: boolean, set by the setup wizard; until it is true, nothing acts on the desktop. `speed`: `watch` | `normal` | `fast`. `narration`: `off` | `brief` | `detailed`. `max_long_edge`: 640–1920. `model`: `claude-sonnet-5-5` | `claude-opus-5-5`. `effort`: `low` | `medium` | `high` | `xhigh` | `max`.
 
 ## Engine-side shortcuts and lifecycle
 

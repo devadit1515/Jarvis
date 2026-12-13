@@ -48,6 +48,8 @@ class Engine:
         self._persist = persist_settings
         self.require_consent = require_consent
         self.has_shell = lambda: False  # set by the daemon: is a privileged shell connected?
+        self.start_voice = None  # set by the daemon: async () -> None, loads and attaches the voice pipeline
+        self._voice_installing = False
         self.control = AgentControl()
         self._broadcast: Broadcast = lambda m, p: None
         self.actuator = Actuator(
@@ -267,9 +269,41 @@ class Engine:
                 "has_api_key": secrets.has_api_key(),
                 "chrome_remote_debugging": port_file.exists(),
                 "voice_ready": self.voice_binary_handler is not None,
+                "voice_models_installed": _voice_models_installed(),
+                "voice_installing": self._voice_installing,
             }
 
         d.register("onboarding.status", onboarding_status)
+
+        async def voice_install():
+            """Download the local voice models (about 560 MB), then start voice."""
+            if self._voice_installing:
+                return {"started": False, "reason": "already downloading"}
+            self._voice_installing = True
+
+            async def run():
+                from jarvis.voice import fetch
+
+                self._broadcast("voice_install", {"status": "downloading"})
+                try:
+                    code = await asyncio.to_thread(fetch.main)
+                    if code != 0:
+                        raise RuntimeError(f"fetch exited with {code}")
+                    self._broadcast("voice_install", {"status": "loading"})
+                    if self.start_voice is not None and self.voice_binary_handler is None:
+                        await self.start_voice()
+                    self._broadcast("voice_install", {"status": "done"})
+                except Exception as e:
+                    log.exception("voice model download failed")
+                    self._broadcast("voice_install", {"status": "error", "error": str(e)[:300]})
+                finally:
+                    self._voice_installing = False
+
+            asyncio.get_running_loop().create_task(run())
+            return {"started": True}
+
+        d.register("voice.install", voice_install)
+        d.privileged.add("voice.install")
 
         d.register("task.submit", submit)
         d.register("task.cancel", self.control.kill)
@@ -399,6 +433,14 @@ class Engine:
             save_settings(self.settings)
         self._broadcast("settings", self.settings.as_dict())
         return self.settings.as_dict()
+
+
+def _voice_models_installed() -> bool:
+    from jarvis.voice.engines import models_dir
+
+    root = models_dir()
+    return all((root / p).exists() for p in ("silero-vad/silero_vad.onnx", "openwakeword/hey_jarvis_v0.1.onnx",
+                                             "kokoro/kokoro-v1.0.int8.onnx", "kokoro/voices-v1.0.bin"))  # fmt: skip
 
 
 def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
