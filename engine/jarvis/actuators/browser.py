@@ -25,6 +25,8 @@ from jarvis.geometry import Rect
 log = logging.getLogger(__name__)
 
 SNAPSHOT_MAX_CHARS = 14000
+CHROME_DEVTOOLS_MCP = "chrome-devtools-mcp@1.16.0"  # pinned: it gets access to the user's real Chrome profile
+CALL_TIMEOUT = 45.0
 _UID_LINE = re.compile(r'uid=(\S+)\s+(\w+)(?:\s+"((?:[^"\\]|\\.)*)")?')
 _CAPTCHA = re.compile(r"recaptcha|hcaptcha|turnstile|cloudflare|verify you are human|i'?m not a robot|captcha", re.I)
 
@@ -34,6 +36,16 @@ RECT_FN = """(el) => {
           type: (el.type || '').toLowerCase(), tag: el.tagName.toLowerCase(),
           autocomplete: (el.autocomplete || '').toLowerCase()};
 }"""
+# The element the policy checked must be what actually receives the click: no transparent
+# overlays, not inside a frame (frame rects aren't window coordinates), tab visible.
+HIT_FN = """(el) => {
+  const r = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  return {ok: !!hit && (hit === el || el.contains(hit)), top: window.top === window,
+          visible: document.visibilityState === 'visible', title: document.title,
+          hit: hit ? (hit.innerText || hit.getAttribute('aria-label') || hit.tagName).slice(0, 60) : ''};
+}"""
+FOCUS_FN = "(el) => document.activeElement === el || el.contains(document.activeElement)"
 FRAMES_FN = "() => Array.from(document.querySelectorAll('iframe')).map(f => f.src || '').slice(0, 30)"
 SCROLL_FN = "(el) => { el.scrollIntoView({block: 'center', inline: 'center'}); return true; }"
 
@@ -52,7 +64,9 @@ class DomRect:
 
     @property
     def is_secret_field(self) -> bool:
-        return self.input_type == "password" or "cc-" in self.autocomplete or self.autocomplete == "one-time-code"
+        ac = self.autocomplete
+        # a show-password toggle turns type=password into text; autocomplete still says what it is
+        return self.input_type == "password" or "password" in ac or "cc-" in ac or ac == "one-time-code"
 
 
 def find_uid_line(snapshot: str, uid: str) -> tuple[str, str] | None:
@@ -87,43 +101,62 @@ def map_to_screen(rect: DomRect, pane: Rect) -> tuple[int, int] | None:
 
 
 class BrowserBridge:
-    """Owns the chrome-devtools-mcp child session."""
+    """Owns the chrome-devtools-mcp child session. The session lives in its own
+    long-running task, so cancelling an agent task never breaks it."""
 
     def __init__(self) -> None:
         self._session = None
-        self._stack: contextlib.AsyncExitStack | None = None
+        self._runner: asyncio.Task | None = None
+        self._ready: asyncio.Future | None = None
+        self._closing: asyncio.Event | None = None
         self._lock = asyncio.Lock()
         self.last_snapshot = ""
+
+    async def _run_session(self) -> None:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        try:
+            npx = shutil.which("npx.cmd") or shutil.which("npx")
+            if not npx:
+                raise RuntimeError("Node.js (npx) is needed for the browser layer")
+            params = StdioServerParameters(command=npx, args=["-y", CHROME_DEVTOOLS_MCP, "--autoConnect",
+                                                              "--no-usage-statistics"])  # fmt: skip
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                self._session = session
+                self._ready.set_result(session)
+                await self._closing.wait()
+        except Exception as e:
+            if not self._ready.done():
+                self._ready.set_exception(e)
+            log.warning("browser bridge stopped: %s", e)
+        finally:
+            self._session = None
 
     async def _ensure(self):
         async with self._lock:
             if self._session is not None:
                 return self._session
-            from mcp import ClientSession, StdioServerParameters
-            from mcp.client.stdio import stdio_client
-
-            npx = shutil.which("npx.cmd") or shutil.which("npx")
-            if not npx:
-                raise RuntimeError("Node.js (npx) is needed for the browser layer")
-            params = StdioServerParameters(
-                command=npx, args=["-y", "chrome-devtools-mcp@latest", "--autoConnect", "--no-usage-statistics"]
-            )
-            stack = contextlib.AsyncExitStack()
-            read, write = await stack.enter_async_context(stdio_client(params))
-            session = await stack.enter_async_context(ClientSession(read, write))
-            await session.initialize()
-            self._stack, self._session = stack, session
-            return session
+            self._ready = asyncio.get_running_loop().create_future()
+            self._closing = asyncio.Event()
+            self._runner = asyncio.get_running_loop().create_task(self._run_session(), name="browser-bridge")
+        return await asyncio.wait_for(asyncio.shield(self._ready), 60)
 
     async def close(self) -> None:
-        if self._stack:
+        if self._closing is not None:
+            self._closing.set()
+        if self._runner is not None:
             with contextlib.suppress(Exception):
-                await self._stack.aclose()
-        self._stack = self._session = None
+                await asyncio.wait_for(self._runner, 10)
+        self._runner = self._session = None
 
     async def call(self, tool: str, args: dict | None = None) -> str:
         session = await self._ensure()
-        res = await session.call_tool(tool, args or {})
+        try:
+            res = await asyncio.wait_for(session.call_tool(tool, args or {}), CALL_TIMEOUT)
+        except asyncio.TimeoutError:
+            raise RuntimeError(f"Chrome didn't answer {tool} within {CALL_TIMEOUT:.0f}s") from None
         text = "\n".join(c.text for c in res.content if getattr(c, "type", "") == "text")
         if res.is_error:
             if "remote debugging" in text or "DevToolsActivePort" in text:
@@ -133,6 +166,13 @@ class BrowserBridge:
                 )
             raise RuntimeError(text[:500] or f"{tool} failed")
         return text
+
+    async def hit_test(self, uid: str) -> dict:
+        return _json_in(await self.call("evaluate_script", {"function": HIT_FN, "args": [{"uid": uid}]}))
+
+    async def has_focus(self, uid: str) -> bool:
+        raw = await self.call("evaluate_script", {"function": FOCUS_FN, "args": [{"uid": uid}]})
+        return "true" in raw.lower()
 
     async def snapshot(self) -> str:
         text = await self.call("take_snapshot", {})

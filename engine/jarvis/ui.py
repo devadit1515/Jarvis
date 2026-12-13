@@ -28,10 +28,16 @@ class CardBroker:
         self.has_answerer: Callable[[], bool] = lambda: True
         # fallback when not: a native dialog only a real click can answer (kind, title, body) -> answer
         self.native_prompt: Callable[[str, str, str], str] | None = None
+        self._native_open = 0
 
     @property
     def pending(self) -> list[str]:
         return list(self._pending)
+
+    @property
+    def busy(self) -> bool:
+        """A question is waiting for the user: nothing may act meanwhile (no self-approval)."""
+        return bool(self._pending) or self._native_open > 0
 
     async def show(
         self,
@@ -45,8 +51,12 @@ class CardBroker:
             raise ValueError(f"unknown card kind {kind}")
         self._loop = asyncio.get_running_loop()
         if not self.has_answerer() and self.native_prompt is not None:
-            with self._control.user_input_expected():
-                return await asyncio.to_thread(self.native_prompt, kind, title, body)
+            self._native_open += 1
+            try:
+                with self._control.user_input_expected():
+                    return await asyncio.to_thread(self.native_prompt, kind, title, body)
+            finally:
+                self._native_open -= 1
         rid = f"card-{next(self._ids)}"
         fut: asyncio.Future[str] = self._loop.create_future()
         self._pending[rid] = fut

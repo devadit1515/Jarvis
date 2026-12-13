@@ -41,6 +41,18 @@ class BrowserTools:
         fg = self.act.driver.foreground_window()
         if fg is None or fg.process_name.lower() not in BROWSER_PROCESSES:
             raise ToolError("Chrome is not the foreground window. Bring it to the front first (e.g. click it).")
+        if hasattr(self.bridge, "hit_test"):
+            hit = await self._call(self.bridge.hit_test(uid))
+            if not hit.get("top", True):
+                raise ToolError("That element is inside a frame; use a screenshot and click it there instead.")
+            if not hit.get("visible", True):
+                raise ToolError("That tab isn't the visible one. Switch to it first.")
+            title = (hit.get("title") or "").strip()
+            if title and title[:40].lower() not in fg.title.lower():
+                raise ToolError(f"The page '{title[:60]}' isn't the tab showing in the browser window.")
+            if not hit.get("ok", True):
+                raise ToolError(f"Something else is covering that element ({hit.get('hit', '?')}); "
+                                "take a fresh snapshot or a screenshot.")  # fmt: skip
         pane = await asyncio.to_thread(self.pane_finder.content_pane, fg.handle)
         if pane is None:
             raise ToolError("Couldn't locate the page area of the browser window; use a screenshot instead.")
@@ -76,6 +88,9 @@ class BrowserTools:
         self.computer.control.check()
         _, pt = await self._screen_point(uid)
         await asyncio.to_thread(self.act.click, *pt)
+        if hasattr(self.bridge, "has_focus") and not await self._call(self.bridge.has_focus(uid)):
+            # keystrokes outside the field would be site shortcuts (in Gmail, "#" deletes)
+            raise ToolError("The text field didn't get focus, so nothing was typed. Take a fresh snapshot.")
         await asyncio.to_thread(self.act.key_combo, "ctrl+a")
         await asyncio.to_thread(self.act.type_text, text)
         if submit:

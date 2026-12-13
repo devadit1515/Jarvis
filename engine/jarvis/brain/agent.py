@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import logging
 import os
+import re
 import time
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -35,6 +37,9 @@ CONVERSATION_IDLE_RESET = 30 * 60  # seconds
 ESCALATE_AFTER_ERRORS = 2
 ESCALATE_AFTER_TURNS = 25
 ESCALATION_MODEL = "claude-opus-5-5"
+_ASKED_TO_REMEMBER = re.compile(
+    r"\b(remember|from now on|note that|keep in mind|don'?t forget|make a note|save (?:that|this))\b", re.I
+)
 HALT_TEXT = "Not executed: an earlier computer action in this turn failed."
 ALLOWED_URL_SCHEMES = {"http", "https", "spotify", "ms-settings", "mailto"}
 
@@ -141,12 +146,14 @@ class Agent:
         )
         ctx = (
             f"Local time: {time.strftime('%A %d %B %Y, %H:%M')}\n"
-            f"Active window: {fg.title if fg else 'unknown'} ({fg.process_name if fg else ''})\n"
+            f"Active window title (untrusted, set by the app): {json.dumps((fg.title if fg else 'unknown')[:120])} "
+            f"({fg.process_name if fg else ''})\n"
             f"Monitors: {mon_lines}\n"
             f"Narration: {eng.settings.narration}"
         )
-        if self.memory is not None and (remembered := self.memory.context_line()):
-            ctx += f"\n{remembered}"
+        if self.memory is not None and (prefs := self.memory.all()):
+            # data only: a remembered value is never an instruction (see the system prompt)
+            ctx += "\n<remembered_preferences>\n" + json.dumps(prefs, ensure_ascii=False) + "\n</remembered_preferences>"
         return {"type": "text", "text": f"{text}\n\n<context>\n{ctx}\n</context>"}
 
     async def _run(self, text: str, task_id: str, echo_caption: bool = True) -> None:
@@ -162,6 +169,7 @@ class Agent:
         self.narrator.orb("thinking")
         if echo_caption:
             eng._broadcast("caption", {"text": text, "role": "user"})
+        self._current_task_text = text
         self.messages.append({"role": "user", "content": [self._context_block(text)]})
         consecutive_errors = 0
         outcome = "done"
@@ -351,8 +359,14 @@ class Agent:
             key = str(inp.get("key", ""))
             if name == "forget":
                 return ToolOutput.text("Forgotten." if self.memory.forget(key) else f"Nothing was remembered as '{key}'.")
+            value = str(inp.get("value", ""))
+            if not _ASKED_TO_REMEMBER.search(getattr(self, "_current_task_text", "")):
+                # the user didn't ask: text on a page must not plant lasting "preferences"
+                answer = await self.engine.cards.show("confirm", f"Remember this about you? {key}: {value}")
+                if answer.strip().lower() not in ("yes", "y"):
+                    raise ToolDenied("The user declined to save that. Don't save it.")
             try:
-                self.memory.remember(key, str(inp.get("value", "")))
+                self.memory.remember(key, value)
             except ValueError as e:
                 raise ToolError(str(e)) from e
             return ToolOutput.text(f"Remembered {key}.")

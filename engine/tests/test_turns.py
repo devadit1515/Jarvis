@@ -117,3 +117,21 @@ def test_wake_while_thinking_interrupts():
     feed(m, False, 1.0, 0.5)
     assert m.on_wake(2.0) == [Action.BARGE_IN, Action.START_LISTENING]
     assert m.mode is Mode.LISTENING
+
+
+def test_utterance_is_capped_even_with_ptt_held():
+    m = TurnMachine(max_utterance=2.0)
+    m.on_ptt(True, 0.0)
+    acts, _ = feed(m, True, 2.1, 0.0)
+    assert Action.END_OF_TURN in acts
+    assert m.mode is Mode.THINKING
+
+
+def test_reset_clears_listening_and_ptt():
+    m = TurnMachine()
+    m.on_ptt(True, 0.0)
+    feed(m, True, 0.5, 0.0)
+    m.reset()
+    assert m.mode is Mode.IDLE
+    acts, _ = feed(m, False, 2.0, 1.0)
+    assert acts == []

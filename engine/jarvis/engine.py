@@ -48,6 +48,7 @@ class Engine:
         self._persist = persist_settings
         self.require_consent = require_consent
         self.has_shell = lambda: False  # set by the daemon: is a privileged shell connected?
+        self.settings_listeners: list = []
         self.start_voice = None  # set by the daemon: async () -> None, loads and attaches the voice pipeline
         self._voice_installing = False
         self.control = AgentControl()
@@ -130,6 +131,8 @@ class Engine:
         takeover and the kill switch apply. If the user has taken over, refuse
         until they resume."""
         await self.ensure_consent()
+        if self.cards.busy:
+            raise TaskPaused("a question is waiting for the user's answer on screen; wait for it")
         if self.control.state is ControlState.PAUSED:
             raise TaskPaused("the user has taken control; ask them to resume (Ctrl+Alt+Enter) first")
         if self.control.locked_out:
@@ -221,6 +224,7 @@ class Engine:
         d.register("screen.monitors", lambda: [m.as_dict() for m in self.shots.monitors(refresh=True)])
 
         async def capture(monitor: int | None = None, max_long_edge: int | None = None, format: str = "png"):
+            await self.ensure_consent()
             edge = int(max_long_edge or self.settings.max_long_edge)
             shot = await asyncio.to_thread(self.shots.take, monitor, edge)
             data, media = shot.encode("jpeg" if format == "jpeg" else "png")
@@ -334,6 +338,8 @@ class Engine:
 
         async def gated(fn, read_only: bool = False):
             # looking (screenshot, zoom, snapshot) neither starts a task nor is refused while paused
+            if read_only:
+                await self.ensure_consent()  # screenshots and page contents leave the machine too
             scope = contextlib.nullcontext() if read_only else self.manual_action()
             async with scope:
                 try:
@@ -432,6 +438,11 @@ class Engine:
         if self._persist:
             save_settings(self.settings)
         self._broadcast("settings", self.settings.as_dict())
+        for fn in list(self.settings_listeners):
+            try:
+                fn(self.settings)
+            except Exception:
+                log.exception("settings listener failed")
         return self.settings.as_dict()
 
 

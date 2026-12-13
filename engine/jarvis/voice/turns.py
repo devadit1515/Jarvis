@@ -36,11 +36,13 @@ class TurnMachine:
         min_speech: float = 0.15,
         barge_in: float = 0.25,
         no_speech_timeout: float = 5.0,
+        max_utterance: float = 30.0,
     ) -> None:
         self.end_silence = end_silence
         self.min_speech = min_speech
         self.barge_in = barge_in
         self.no_speech_timeout = no_speech_timeout
+        self.max_utterance = max_utterance  # hard cap, even with push-to-talk held (a lost key-up can't strand us)
         self.mode = Mode.IDLE
         self._ptt = False
         self._agent_busy = False
@@ -92,6 +94,9 @@ class TurnMachine:
         run = 0.0 if self._speech_run_start is None else t - self._speech_run_start + 0.02
 
         if self.mode is Mode.LISTENING:
+            if t - self._listen_started >= self.max_utterance:
+                self._ptt = False
+                return self._end_turn()
             out: list[Action] = []
             if speech:
                 self._silence_since = None
@@ -115,6 +120,15 @@ class TurnMachine:
             self._heard_speech = True  # the interruption already counts as speech
             return [Action.BARGE_IN]
         return []
+
+    def reset(self) -> None:
+        """Voice switched off: forget any half-heard utterance and held key."""
+        self.mode = Mode.IDLE
+        self._ptt = False
+        self._agent_busy = False
+        self._speech_run_start = None
+        self._silence_since = None
+        self._heard_speech = False
 
     # ---------------------------------------------------------- internals
     def _start_listening(self, t: float) -> None:

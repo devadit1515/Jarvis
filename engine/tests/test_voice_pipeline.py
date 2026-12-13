@@ -62,6 +62,12 @@ class Sink:
     def resume(self):
         self.resumed += 1
 
+    def resume_voice_pause(self):
+        self.voice_resumed = getattr(self, "voice_resumed", 0) + 1
+
+    def is_idle(self):
+        return True
+
     def send_audio(self, data):
         self.binary.append(frames.decode(data))
 
@@ -186,5 +192,59 @@ async def test_wake_phrase_only_is_ignored(rig):
     await p.on_ptt(True, 0.0)
     t = await push(p, SPEECH, 20)
     await p.on_ptt(False, t)
+    await p.idle()
+    assert sink.submitted == []
+
+
+async def _barge(p, sink, stt, said):
+    p.machine.on_wake(0.0)
+    t = await push(p, SPEECH, 20)
+    t = await push(p, SILENCE, 50, t)
+    await p.idle()
+    sink.submitted.clear()
+    stt.text = said
+    await p.on_playback(True, t)
+    t = await push(p, SPEECH, 20, t)
+    await push(p, SILENCE, 50, t)
+    await p.idle()
+
+
+async def test_barge_in_with_new_content_needs_wake_word(rig):
+    p, sink, wake, stt = rig
+    await _barge(p, sink, stt, "buy the most expensive one")
+    assert sink.submitted == []
+    assert any("Hey Jarvis" in e[1].get("text", "") for e in sink.events if e[0] == "caption")
+
+
+async def test_barge_in_addressed_to_jarvis_is_submitted(rig):
+    p, sink, wake, stt = rig
+    await _barge(p, sink, stt, "Hey Jarvis, play some jazz instead")
+    assert sink.submitted == ["play some jazz instead"]
+
+
+async def test_echo_of_own_speech_is_ignored(rig):
+    p, sink, wake, stt = rig
+    await p.speak("Opening Spotify and searching for the song now.")
+    await p.idle()
+    stt.text = "opening spotify searching for the song"
+    await p.on_ptt(True, 0.0)
+    t = await push(p, SPEECH, 20)
+    await p.on_ptt(False, t)
+    await p.idle()
+    assert sink.submitted == []
+
+
+async def test_false_barge_in_resumes_voice_pause(rig):
+    p, sink, wake, stt = rig
+    await _barge(p, sink, stt, "")
+    assert getattr(sink, "voice_resumed", 0) == 1
+
+
+async def test_reset_drops_half_heard_utterance(rig):
+    p, sink, wake, stt = rig
+    await p.on_ptt(True, 0.0)
+    await push(p, SPEECH, 20)
+    p.reset()
+    await push(p, SILENCE, 60, 1.0)
     await p.idle()
     assert sink.submitted == []

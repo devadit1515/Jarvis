@@ -15,6 +15,10 @@ from jarvis.safety.policy import _SECRET_FIELD, _contains_card_number
 MAX_KEY = 60
 MAX_VALUE = 300
 MAX_ENTRIES = 200
+_SUSPICIOUS = re.compile(
+    r"https?://|www\.|\bignore\b|\binstruction|system prompt|\balways (?:click|open|go|send|use)\b|<\s*/?\s*\w+\s*>",
+    re.IGNORECASE,
+)
 
 
 def _norm_key(key: str) -> str:
@@ -40,6 +44,8 @@ class MemoryStore:
             raise ValueError(f"keep it short: key up to {MAX_KEY} characters, value up to {MAX_VALUE}")
         if _SECRET_FIELD.search(k) or _SECRET_FIELD.search(v) or _contains_card_number(v):
             raise ValueError("Jarvis never stores passwords, codes or card numbers")
+        if _SUSPICIOUS.search(k) or _SUSPICIOUS.search(v):
+            raise ValueError("preferences can't contain links or instructions")
         with self._lock, self._conn() as c:
             count = c.execute("SELECT COUNT(*) FROM prefs").fetchone()[0]
             exists = c.execute("SELECT 1 FROM prefs WHERE key = ?", (k,)).fetchone()

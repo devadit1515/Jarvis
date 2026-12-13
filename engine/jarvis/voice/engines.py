@@ -151,6 +151,18 @@ class MoonshineStt:
         if self._stream is not None:
             self._stream.add_audio(_pcm16_to_float(pcm).tolist(), SR)
 
+    def cancel(self) -> None:
+        self._pending = bytearray()
+        self._pool.submit(self._cancel_sync)
+
+    def _cancel_sync(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+
     async def finish(self) -> str:
         tail, self._pending = bytes(self._pending), bytearray()
         return await asyncio.wrap_future(self._pool.submit(self._finish_sync, tail))

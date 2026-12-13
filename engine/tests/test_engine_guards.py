@@ -98,3 +98,59 @@ async def test_onboarding_status_reports_consent():
     e = make()
     r = await call(e, "onboarding.status")
     assert r["result"]["consent_accepted"] is False
+
+
+async def test_unprivileged_client_cannot_send_mic_audio():
+    from types import SimpleNamespace
+
+    from jarvis.voice import frames
+    from jarvis.voice.bridge import attach_voice
+
+    e = make()
+    got = []
+
+    class P:
+        async def on_mic(self, pcm, t):
+            got.append(pcm)
+
+        def on_agent_done(self, t):
+            pass
+
+        def reset(self):
+            pass
+
+        wake_enabled = None
+
+    attach_voice(e, P(), asyncio.get_running_loop())
+    frame = frames.encode(frames.MIC, 1, bytes(640))
+    await e.on_binary(frame, SimpleNamespace(privileged=False))
+    assert got == []
+    await e.on_binary(frame, SimpleNamespace(privileged=True))
+    assert len(got) == 1
+
+
+async def test_voice_submit_respects_consent():
+    from jarvis.voice.bridge import EngineVoiceSink
+
+    e = Engine(FakeDriver(), FakeScreen(), Hooks(), settings=Settings(speed="fast"), persist_settings=False,
+               require_consent=True)  # fmt: skip
+    e.has_shell = lambda: True
+    submitted = []
+
+    class A:
+        async def submit(self, text, echo_caption=True):
+            submitted.append(text)
+
+    e.agent = A()
+    await EngineVoiceSink(e, lambda d, k=None: None).submit("delete my files")
+    assert submitted == []
+
+
+async def test_no_actions_while_a_card_waits():
+    e = make()
+    card = asyncio.create_task(e.cards.show("confirm", "Buy it?"))
+    await asyncio.sleep(0.01)
+    r = await call(e, "input.click", {"x": 5, "y": 5})
+    assert r["error"]["code"] == -32001 and "waiting" in r["error"]["message"]
+    e.cards.answer(e.cards.pending[0], "no")
+    await card

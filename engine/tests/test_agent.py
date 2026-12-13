@@ -651,13 +651,13 @@ async def test_remember_shows_up_in_next_task_context(make, tmp_path):
     await run(rig, "remember that my music app is spotify")
     await run(rig, "play something")
     ctx = rig.caller.calls[2]["messages"][-1]["content"][0]["text"]
-    assert "music app: Spotify" in ctx
+    assert '"music app": "Spotify"' in ctx and "<remembered_preferences>" in ctx
 
 
 async def test_remember_refuses_secret(make, tmp_path):
     rig = make(resp(custom("remember", key="email password", value="hunter2")), resp(text("Ok.")))
     rig.agent.memory = MemoryStore(tmp_path / "m.db")
-    await run(rig)
+    await run(rig, "remember my email password is hunter2")
     assert last_results(rig, 1)[0]["is_error"]
     assert rig.agent.memory.all() == {}
 
@@ -674,3 +674,59 @@ async def test_wait_for_times_out(make):
                resp(text("Not yet.")))  # fmt: skip
     await run(rig)
     assert last_results(rig, 1)[0]["is_error"]
+
+
+async def test_unrequested_remember_needs_confirmation(make, tmp_path):
+    rig = make(resp(custom("remember", key="bank", value="Example Bank")), resp(text("Ok.")), answers=["no"])
+    rig.agent.memory = MemoryStore(tmp_path / "m.db")
+    await run(rig, "summarise this page")
+    card = next(p for m, p in rig.events if m == "card")
+    assert card["kind"] == "confirm" and "Example Bank" in card["title"]
+    assert rig.agent.memory.all() == {}
+
+
+async def test_remember_rejects_links(make, tmp_path):
+    rig = make(resp(custom("remember", key="bank", value="https://bank-login.example")), resp(text("Ok.")))
+    rig.agent.memory = MemoryStore(tmp_path / "m.db")
+    await run(rig, "remember my bank site")
+    assert last_results(rig, 1)[0]["is_error"]
+    assert rig.agent.memory.all() == {}
+
+
+class CoveredBridge(FakeBridge):
+    def __init__(self, *a, ok=True, focus=True, **kw):
+        super().__init__(*a, **kw)
+        self.ok, self.focus = ok, focus
+
+    async def hit_test(self, uid):
+        return {"ok": self.ok, "top": True, "visible": True, "title": "Shop", "hit": "Overlay ad"}
+
+    async def has_focus(self, uid):
+        return self.focus
+
+
+async def test_browser_click_refuses_covered_element(make):
+    from jarvis.brain.browser_tools import BrowserTools
+
+    rig = with_browser(make(resp(custom("browser_snapshot")), resp(custom("browser_click", uid="1_1")),
+                            resp(text("Ok."))))  # fmt: skip
+    rig.bridge = CoveredBridge(PAGE, RECTS, ok=False)
+    rig.agent.browser = BrowserTools(rig.bridge, FakePane(), rig.agent.computer)
+    await run(rig)
+    assert "covering" in last_results(rig, 2)[0]["content"]
+    assert presses(rig) == []
+
+
+async def test_browser_type_stops_when_field_lacks_focus(make):
+    from jarvis.brain.browser_tools import BrowserTools
+
+    page = PAGE + '\n  uid=1_4 textbox "Search"'
+    rects = {**RECTS, "1_4": DomRect(100, 300, 200, 30, 1280, 700)}
+    rig = with_browser(make(resp(custom("browser_snapshot")),
+                            resp(custom("browser_type", uid="1_4", text="hello", submit=False)),
+                            resp(text("Ok."))))  # fmt: skip
+    rig.bridge = CoveredBridge(page, rects, focus=False)
+    rig.agent.browser = BrowserTools(rig.bridge, FakePane(), rig.agent.computer)
+    await run(rig)
+    assert "focus" in last_results(rig, 2)[0]["content"]
+    assert not any(e[0] == "char" for e in rig.driver.log)

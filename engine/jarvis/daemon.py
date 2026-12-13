@@ -11,6 +11,7 @@ import os
 import secrets
 import signal
 import sys
+import threading
 
 from jarvis.api.server import EngineServer
 from jarvis.config import VERSION, app_dir, runtime_file
@@ -34,8 +35,21 @@ def setup_logging(verbose: bool = False) -> None:
     logging.getLogger("comtypes").setLevel(logging.WARNING)
 
 
+_voice_lock: asyncio.Lock | None = None
+
+
 async def _start_voice(engine: Engine) -> None:
-    """Load the voice models in the background so the API is up immediately."""
+    """Load the voice models in the background so the API is up immediately.
+    Guarded: startup and voice.install must never load two pipelines."""
+    global _voice_lock
+    _voice_lock = _voice_lock or asyncio.Lock()
+    async with _voice_lock:
+        if engine.voice_binary_handler is not None:
+            return
+        await _load_voice(engine)
+
+
+async def _load_voice(engine: Engine) -> None:
     try:
         from jarvis.voice.bridge import attach_voice
         from jarvis.voice.engines import assemble_pipeline, load_local_engines
@@ -71,6 +85,9 @@ async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> N
     finally:
         engine.control.kill()
         engine.stop_hooks()
+        browser = getattr(getattr(engine.agent, "browser", None), "bridge", None)
+        if browser is not None:
+            await browser.close()  # don't orphan the node child
         await server.stop()
         try:
             data = json.loads(rt.read_text("utf-8"))
@@ -132,7 +149,8 @@ def main(argv: list[str] | None = None) -> None:
                 signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
         # the shell closes our stdin when it wants us gone (more reliable than signals on Windows)
         if watch_fd is not None:
-            loop.run_in_executor(None, _wait_for_stdin_close, watch_fd, loop, stop)
+            # a daemon thread, not the executor: shutdown must not wait on a blocked os.read
+            threading.Thread(target=_wait_for_stdin_close, args=(watch_fd, loop, stop), daemon=True).start()
         await serve(engine, args.port, token, stop)
 
     asyncio.run(run())

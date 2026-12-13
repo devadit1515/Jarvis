@@ -113,9 +113,10 @@ class AgentControl:
                 self.interrupted.set()
                 self._set(ControlState.PAUSED, reason)
 
-    def resume(self) -> None:
+    def resume(self, clear_lockout: bool = True) -> None:
         with self._lock:
-            self.locked_out = False
+            if clear_lockout:
+                self.locked_out = False
             if self._state is ControlState.PAUSED:
                 self.pause_reason = ""
                 self.paused_at = None

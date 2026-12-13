@@ -19,8 +19,14 @@ class EngineVoiceSink:
         self._send_binary = send_binary  # (bytes, kinds) -> None, thread-safe
 
     async def submit(self, text: str) -> None:
-        if self.engine.agent is not None:
-            await self.engine.agent.submit(text, echo_caption=False)
+        if self.engine.agent is None:
+            return
+        try:
+            await self.engine.ensure_consent()  # voice is no back door around first-run consent
+        except Exception as e:
+            self.engine._broadcast("caption", {"text": str(e), "role": "assistant"})
+            return
+        await self.engine.agent.submit(text, echo_caption=False)
 
     def kill(self) -> None:
         self.engine.control.kill()
@@ -30,6 +36,14 @@ class EngineVoiceSink:
 
     def resume(self) -> None:
         self.engine.control.resume()
+
+    def resume_voice_pause(self) -> None:
+        c = self.engine.control
+        if c.state is ControlState.PAUSED and c.pause_reason == "voice":
+            c.resume(clear_lockout=False)
+
+    def is_idle(self) -> bool:
+        return self.engine.control.state is ControlState.IDLE
 
     def send_audio(self, data: bytes) -> None:
         self._send_binary(data, {"shell"})
@@ -46,7 +60,9 @@ def attach_voice(engine, pipeline: VoicePipeline, loop: asyncio.AbstractEventLoo
         asyncio.run_coroutine_threadsafe(coro, loop)
 
     async def on_binary(data: bytes, client) -> None:
-        if not engine.settings.voice:
+        # mic audio is user authority: only the privileged shell may send it, never a process
+        # that merely read the runtime token
+        if not engine.settings.voice or not getattr(client, "privileged", False):
             return
         try:
             kind, _seq, payload = frames.decode(data)
@@ -75,7 +91,14 @@ def attach_voice(engine, pipeline: VoicePipeline, loop: asyncio.AbstractEventLoo
 
     def on_state(state: ControlState, reason: str) -> None:
         if state is ControlState.IDLE:
-            pipeline.on_agent_done(time.monotonic())
+            # may fire on the hook thread (kill switch): touch the turn machine on the loop only
+            loop.call_soon_threadsafe(pipeline.on_agent_done, time.monotonic())
 
     engine.control.add_listener(on_state)
+
+    def on_settings(settings) -> None:
+        if not settings.voice:
+            pipeline.reset()
+
+    engine.settings_listeners.append(on_settings)
     pipeline.wake_enabled = lambda: engine.settings.wake_word

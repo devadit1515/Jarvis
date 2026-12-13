@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections import deque
 from typing import AsyncIterator, Protocol
 
@@ -53,6 +54,11 @@ class Sink(Protocol):
 
     def resume(self) -> None: ...
 
+    def resume_voice_pause(self) -> None:
+        """Undo a pause the voice pipeline itself caused (reason "voice"), nothing else."""
+
+    def is_idle(self) -> bool: ...
+
     def send_audio(self, data: bytes) -> None: ...
 
     def broadcast(self, method: str, params: dict) -> None: ...
@@ -70,6 +76,21 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z' ]+", "", text.lower()).strip()
 
 
+ECHO_WINDOW = 15.0  # seconds: how long Jarvis's own words are remembered for echo detection
+
+
+def looks_like_echo(heard: str, recent_tts: list[str]) -> bool:
+    """True if most words of a transcript come from what Jarvis recently said:
+    residual echo of its own voice must never become a command."""
+    words = _norm(heard).split()
+    if len(words) < 2:
+        return False
+    spoken = set(_norm(" ".join(recent_tts)).split())
+    if not spoken:
+        return False
+    return sum(w in spoken for w in words) / len(words) >= 0.7
+
+
 class VoicePipeline:
     def __init__(self, vad: Vad, wake: WakeWord | None, stt: Stt, tts: Tts, sink: Sink, *, clock=None,
                  preroll: float = 0.3) -> None:  # fmt: skip
@@ -83,6 +104,8 @@ class VoicePipeline:
         self._tts_task: asyncio.Task | None = None
         self.muted = False  # narration off: captions only
         self.wake_enabled = lambda: True
+        self._turn_source = "wake"  # wake | ptt | barge: where the current utterance started
+        self._recent_tts: deque[tuple[float, str]] = deque(maxlen=20)
 
     # ---------------------------------------------------------- inputs
     async def on_mic(self, pcm: bytes, t: float) -> None:
@@ -91,6 +114,7 @@ class VoicePipeline:
         woke = woke and self.wake_enabled()
         if woke and self.machine.mode is not Mode.LISTENING:
             actions += self.machine.on_wake(t)
+            self._turn_source = "wake"
             self._apply_listen_start(actions)
         speech = self.vad.is_speech(pcm)
         if self.machine.mode is Mode.LISTENING:
@@ -101,12 +125,15 @@ class VoicePipeline:
             self._preroll.append(pcm)
         frame_actions = self.machine.on_frame(speech, t)
         if Action.BARGE_IN in frame_actions:
+            self._turn_source = "barge"
             self._apply_listen_start(frame_actions)
         actions += frame_actions
         await self._handle(actions)
 
     async def on_ptt(self, down: bool, t: float) -> None:
         actions = self.machine.on_ptt(down, t)
+        if down and Action.START_LISTENING in actions:
+            self._turn_source = "ptt"
         self._apply_listen_start(actions)
         await self._handle(actions)
 
@@ -118,10 +145,20 @@ class VoicePipeline:
     def on_agent_done(self, t: float) -> None:
         self.machine.on_agent_done(t)
 
+    def reset(self) -> None:
+        """Voice switched off: drop any half-heard utterance, queued speech and held key."""
+        self.machine.reset()
+        self._buf = bytearray()
+        self._preroll.clear()
+        if self._streaming and hasattr(self.stt, "cancel"):
+            self.stt.cancel()
+        self._flush_tts()
+
     # ---------------------------------------------------------- outputs
     async def speak(self, text: str) -> None:
         if self.muted or not text.strip():
             return
+        self._recent_tts.append((time.monotonic(), text))
         self._tts_queue.put_nowait(text)
         if self._tts_task is None or self._tts_task.done():
             self._tts_task = asyncio.create_task(self._tts_loop())
@@ -172,27 +209,47 @@ class VoicePipeline:
                 task.add_done_callback(self._tasks.discard)
 
     async def _transcribe_and_route(self, audio: bytes) -> None:
+        source = self._turn_source
         try:
-            text = (await (self.stt.finish() if self._streaming else self.stt.transcribe(audio))).strip()
-            text = strip_wake_phrase(text)
+            raw = (await (self.stt.finish() if self._streaming else self.stt.transcribe(audio))).strip()
         except Exception:
             log.exception("transcription failed")
-            text = ""
+            raw = ""
+        text = strip_wake_phrase(raw)
+        addressed = text != raw  # the utterance itself started with "Hey Jarvis"
         said = _norm(text)
-        if not said:
-            self.machine.on_agent_done(0)
-            self.sink.broadcast("orb", {"mode": "idle"})
+        cutoff = time.monotonic() - ECHO_WINDOW
+        recent = [t for ts, t in self._recent_tts if ts >= cutoff]
+        if not said or looks_like_echo(text, recent):
+            if said:
+                log.info("ignored transcript that matches Jarvis's own speech: %r", text)
+            self._settle(resume_false_barge=source == "barge")
             return
         self.sink.broadcast("caption", {"text": text, "role": "user"})
         if said in RESUME_WORDS:
             self.sink.resume()
         elif said in STOP_WORDS:
             self.sink.kill()
-            self.machine.on_agent_done(0)
         elif said in WAIT_WORDS:
             self.sink.pause("voice")
+        elif source == "barge" and not addressed:
+            # talking over Jarvis only pauses it. A new request needs the wake word or push-to-talk,
+            # so a TV or background chatter can't hand it a task.
+            self.sink.broadcast("caption", {
+                "text": "Paused. Say \"Hey Jarvis\" and your request, or \"continue\".", "role": "assistant"})
         else:
             await self.sink.submit(text)
+            return
+        self._settle(resume_false_barge=False)
+
+    def _settle(self, resume_false_barge: bool) -> None:
+        """After a turn that didn't start a task: leave THINKING if nothing is running,
+        and undo a pause caused by a barge-in that turned out to be nothing."""
+        if resume_false_barge:
+            self.sink.resume_voice_pause()
+        if self.sink.is_idle():
+            self.machine.on_agent_done(0)
+        self.sink.broadcast("orb", {"mode": self._orb_for_mode()})
 
     async def _tts_loop(self) -> None:
         while not self._tts_queue.empty():
@@ -209,6 +266,7 @@ class VoicePipeline:
     def _flush_tts(self) -> None:
         if self._tts_task and not self._tts_task.done():
             self._tts_task.cancel()
+        self._tts_task = None  # so speech queued right after a flush starts a fresh task
         self._tts_queue = asyncio.Queue()
         self._seq += 1
         self.sink.send_audio(frames.encode(frames.FLUSH, self._seq))
