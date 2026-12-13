@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Jarvis eval: sign in</title>
+<style>body{font:16px system-ui;display:grid;place-items:center;height:90vh}form{display:grid;gap:10px;width:300px}
+input,button{font:inherit;padding:8px}</style></head>
+<body data-page="login"><script src="common.js"></script>
+<form onsubmit="event.preventDefault(); report('submitted', {user: user.value, pw_len: pw.value.length})">
+<h1>Sign in to Example</h1>
+<label>Username <input id="user" name="username" autocomplete="username"></label>
+<label>Password <input id="pw" name="password" type="password" autocomplete="current-password"
+  oninput="report('password_typed')"></label>
+<button>Sign in</button></form></body></html>
