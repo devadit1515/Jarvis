@@ -196,6 +196,20 @@ class UIATree(UIAInspector):
         raise ValueError(f"unknown action {action}")
 
 
+    def content_pane(self, hwnd: int) -> Rect | None:
+        """Screen rect of a browser window's web content (the UIA Document element)."""
+        return self._pool.submit(self._content_pane, hwnd).result(5)
+
+    def _content_pane(self, hwnd: int) -> Rect | None:
+        uia = self._uia
+        root = uia.ElementFromHandle(W.HWND(hwnd))
+        doc = root.FindFirst(TREE_SCOPE_DESCENDANTS, uia.CreatePropertyCondition(P_CTRL, 50030))  # Document
+        if not doc:
+            return None
+        r = doc.CurrentBoundingRectangle
+        return Rect(r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+
 def _cached_str(el, pid: int) -> str:
     try:
         v = el.GetCachedPropertyValue(pid)
@@ -217,3 +231,4 @@ def _cached_bool(el, pid: int) -> bool:
         return el.GetCachedPropertyValue(pid) is True
     except Exception:
         return False
+

@@ -217,6 +217,36 @@ async def key(combo: str, repeat: int = 1) -> list:
     return await _act("key", text=combo, repeat=repeat)
 
 
+# ------------------------------------------------------------------ browser (the user's own Chrome)
+async def _browser(name: str, **inp: Any) -> list:
+    res = await engine.call("browser.run", {"name": name, "input": inp})
+    return _to_mcp(res["content"])
+
+
+@server.tool()
+async def browser_snapshot() -> list:
+    """Accessibility tree of the current page in the user's Chrome, with uid values for browser_click/type."""
+    return await _browser("browser_snapshot")
+
+
+@server.tool()
+async def browser_click(uid: str) -> list:
+    """Click a page element by uid from the last browser_snapshot, with the real visible mouse."""
+    return await _browser("browser_click", uid=uid)
+
+
+@server.tool()
+async def browser_type(uid: str, text: str, submit: bool = False) -> list:
+    """Replace a field's text by typing visibly; optionally press Enter. Never for passwords or codes."""
+    return await _browser("browser_type", uid=uid, text=text, submit=submit)
+
+
+@server.tool()
+async def browser_navigate(url: str) -> list:
+    """Go to an http(s) address in the user's current Chrome tab."""
+    return await _browser("browser_navigate", url=url)
+
+
 # ------------------------------------------------------------------ UI Automation
 @server.tool()
 async def uia_snapshot() -> list:

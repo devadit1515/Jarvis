@@ -468,3 +468,92 @@ async def test_uia_stale_id_is_an_error(make):
     rig = with_uia(make(resp(custom("uia_act", id=7, action="click", value="")), resp(text("Ok."))), SETTINGS_ELEMENTS)
     await run(rig)
     assert "uia_snapshot" in last_results(rig, 1)[0]["content"]
+
+
+# ---------------------------------------------------------------- browser
+from jarvis.actuators.browser import DomRect
+
+
+class FakeBridge:
+    def __init__(self, snapshot, rects, frames=()):
+        self._snapshot, self.rects, self.frames = snapshot, rects, frames
+        self.last_snapshot = ""
+        self.navigated = []
+
+    async def snapshot(self):
+        self.last_snapshot = self._snapshot
+        return self._snapshot
+
+    async def rect(self, uid, scroll=True):
+        return self.rects[uid]
+
+    async def frame_urls(self):
+        return self.frames
+
+    async def navigate(self, url):
+        self.navigated.append(url)
+        return "ok"
+
+
+class FakePane:
+    def content_pane(self, hwnd):
+        return Rect(0, 100, 1280, 700)
+
+
+PAGE = 'uid=1_0 RootWebArea "Shop"\n  uid=1_1 button "Search"\n  uid=1_2 button "Place order"\n  uid=1_3 textbox "Password"'
+RECTS = {
+    "1_1": DomRect(100, 50, 80, 30, 1280, 700),
+    "1_2": DomRect(300, 50, 80, 30, 1280, 700),
+    "1_3": DomRect(100, 200, 200, 30, 1280, 700, input_type="password"),
+}
+
+
+def with_browser(rig, frames=()):
+    from jarvis.brain.browser_tools import BrowserTools
+
+    rig.bridge = FakeBridge(PAGE, RECTS, frames)
+    rig.agent.browser = BrowserTools(rig.bridge, FakePane(), rig.agent.computer)
+    rig.driver.foreground_window = lambda: __import__("jarvis.platform.base", fromlist=["WindowInfo"]).WindowInfo(
+        5, "Shop - Google Chrome", "chrome.exe", 77, False)
+    return rig
+
+
+async def test_browser_click_maps_dom_rect_to_screen(make):
+    rig = with_browser(make(resp(custom("browser_snapshot")), resp(custom("browser_click", uid="1_1")),
+                            resp(text("Done."))))  # fmt: skip
+    await run(rig)
+    assert rig.driver.pos == (140, 165)  # (100+40, 100 + 50+15) at 1:1 scale
+    assert len(presses(rig)) == 1
+
+
+async def test_browser_click_on_order_button_asks(make):
+    rig = with_browser(make(resp(custom("browser_snapshot")), resp(custom("browser_click", uid="1_2")),
+                            resp(text("Ok.")), answers=["no"]))  # fmt: skip
+    await run(rig)
+    assert "Place order" in next(p for m, p in rig.events if m == "card")["title"]
+    assert presses(rig) == []
+
+
+async def test_browser_type_into_password_hands_off(make):
+    rig = with_browser(make(resp(custom("browser_snapshot")),
+                            resp(custom("browser_type", uid="1_3", text="secret", submit=False)),
+                            resp(text("Ok.")), answers=["done"]))  # fmt: skip
+    await run(rig)
+    assert next(p for m, p in rig.events if m == "card")["kind"] == "handoff"
+    assert not any(e[0] == "char" for e in rig.driver.log)
+
+
+async def test_browser_captcha_frame_forces_handoff(make):
+    rig = with_browser(make(resp(custom("browser_snapshot")), resp(custom("browser_click", uid="1_1")),
+                            resp(text("Ok.")), answers=["done"]),
+                       frames=("https://www.google.com/recaptcha/api2/anchor",))  # fmt: skip
+    await run(rig)
+    assert next(p for m, p in rig.events if m == "card")["kind"] == "handoff"
+    assert presses(rig) == []
+
+
+async def test_browser_navigate_rejects_non_http(make):
+    rig = with_browser(make(resp(custom("browser_navigate", url="javascript:alert(1)")), resp(text("Ok."))))
+    await run(rig)
+    assert rig.bridge.navigated == []
+    assert last_results(rig, 1)[0]["is_error"]

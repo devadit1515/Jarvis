@@ -278,6 +278,14 @@ class Engine:
             agent.gate.turn += 1
             return await gated(lambda: agent.uia.run(int(id), str(action), str(value)))
 
+        async def browser_run(name: str, input: dict | None = None):
+            if agent.browser is None:
+                raise RpcError(ACTION_FAILED, "the browser layer is not available")
+            agent.gate.turn += 1
+            return await gated(lambda: agent.browser.run(str(name), dict(input or {})),
+                               read_only=str(name) == "browser_snapshot")
+
+        d.register("browser.run", browser_run)
         d.register("uia.snapshot", uia_snapshot)
         d.register("uia.act", uia_act)
 
@@ -323,6 +331,7 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
         **kw,
     )
     if with_agent:
+        from jarvis.actuators.browser import BrowserBridge
         from jarvis.brain.agent import Agent
         from jarvis.brain.caller import AnthropicCaller
         from jarvis.brain.shortcuts import Shortcuts
@@ -340,6 +349,7 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
                 AnthropicCaller(get_api_key),
                 inspector=tree,
                 uia_tree=tree,
+                browser_bridge=BrowserBridge(),
                 open_url=launcher.open_uri,
                 shortcuts=shortcuts,
             )

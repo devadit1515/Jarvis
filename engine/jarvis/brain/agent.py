@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from jarvis.brain.browser_tools import BROWSER_TOOL_NAMES, BrowserTools
 from jarvis.brain.caller import ModelCaller
 from jarvis.brain.computer import ComputerTools, ToolError, ToolOutput
 from jarvis.brain.gate import ActionGate, HandedOff, ToolDenied
@@ -57,6 +58,7 @@ class Agent:
         open_url: Callable[[str], None] = _open_with_shell,
         shortcuts=None,
         uia_tree=None,
+        browser_bridge=None,
         trajectories: bool = True,
     ) -> None:
         self.engine = engine
@@ -73,6 +75,11 @@ class Agent:
             max_long_edge=engine.settings.max_long_edge,
         )
         self.uia = UiaTools(uia_tree, self.computer) if uia_tree is not None else None
+        self.browser = (
+            BrowserTools(browser_bridge, uia_tree, self.computer)
+            if browser_bridge is not None and uia_tree is not None
+            else None
+        )
         self._open_url = open_url
         self._trajectories = trajectories
         self.messages: list[Any] = []
@@ -310,6 +317,11 @@ class Agent:
         if name == "speak":
             self.narrator.milestone(str(inp.get("text", "")))
             return ToolOutput()
+        if name in BROWSER_TOOL_NAMES:
+            if self.browser is None:
+                raise ToolError("the browser layer is not available here; use screenshots")
+            self.engine.control.check()
+            return await self.browser.run(name, inp)
         if name in ("uia_snapshot", "uia_act"):
             if self.uia is None:
                 raise ToolError("UI Automation is not available here")

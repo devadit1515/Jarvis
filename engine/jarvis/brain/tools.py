@@ -98,6 +98,28 @@ CUSTOM_TOOLS: list[dict] = [
         },
     ),
     _tool(
+        "browser_snapshot",
+        "Read the structure of the current page in the user's Chrome (accessibility tree with uid values). "
+        "More reliable than screenshots for web pages. Needs Chrome's one-time remote debugging setting.",
+        {},
+    ),
+    _tool(
+        "browser_click",
+        "Click an element from the last browser_snapshot by uid, using the real visible mouse.",
+        {"uid": {"type": "string"}},
+    ),
+    _tool(
+        "browser_type",
+        "Click a text field from the last browser_snapshot by uid, replace its text by typing visibly, and "
+        "optionally press Enter. Never use for passwords, card numbers or codes.",
+        {"uid": {"type": "string"}, "text": {"type": "string"}, "submit": {"type": "boolean"}},
+    ),
+    _tool(
+        "browser_navigate",
+        "Go to an http(s) address in the user's current Chrome tab.",
+        {"url": {"type": "string"}},
+    ),
+    _tool(
         "launch_app",
         "Start an installed app by name (desktop or Store app), e.g. 'Spotify', 'Notepad', 'Settings'. "
         "Faster and more reliable than clicking through the Start menu.",
