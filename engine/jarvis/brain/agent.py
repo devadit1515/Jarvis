@@ -22,6 +22,7 @@ from jarvis.brain.shortcuts import SHORTCUT_TOOL_NAMES
 from jarvis.brain.speech import SentenceSplitter
 from jarvis.brain.tools import CUSTOM_TOOL_NAMES, all_tools
 from jarvis.brain.trajectory import NullTrajectory, Trajectory
+from jarvis.brain.uia_tools import UiaTools
 from jarvis.config import app_dir
 from jarvis.safety.control import ControlState, TaskCancelled, TaskInterrupted, TaskPaused
 from jarvis.safety.inspect import TargetInspector
@@ -55,6 +56,7 @@ class Agent:
         inspector: TargetInspector | None = None,
         open_url: Callable[[str], None] = _open_with_shell,
         shortcuts=None,
+        uia_tree=None,
         trajectories: bool = True,
     ) -> None:
         self.engine = engine
@@ -70,6 +72,7 @@ class Agent:
             inspector,
             max_long_edge=engine.settings.max_long_edge,
         )
+        self.uia = UiaTools(uia_tree, self.computer) if uia_tree is not None else None
         self._open_url = open_url
         self._trajectories = trajectories
         self.messages: list[Any] = []
@@ -307,6 +310,13 @@ class Agent:
         if name == "speak":
             self.narrator.milestone(str(inp.get("text", "")))
             return ToolOutput()
+        if name in ("uia_snapshot", "uia_act"):
+            if self.uia is None:
+                raise ToolError("UI Automation is not available here")
+            self.engine.control.check()
+            if name == "uia_snapshot":
+                return await self.uia.snapshot()
+            return await self.uia.run(int(inp.get("id", 0)), str(inp.get("action", "")), str(inp.get("value", "")))
         if name in SHORTCUT_TOOL_NAMES:
             if self.shortcuts is None:
                 raise ToolError(f"{name} is not available here")

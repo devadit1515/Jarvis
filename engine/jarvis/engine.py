@@ -65,11 +65,17 @@ class Engine:
 
     def start_hooks(self) -> None:
         if self.hooks:
-            self.hooks.start(on_user_input=self.control.on_user_input, on_kill=self._on_kill_switch)
+            self.hooks.start(
+                on_user_input=self.control.on_user_input, on_kill=self._on_kill_switch, on_resume=self._on_resume_key
+            )
 
     def stop_hooks(self) -> None:
         if self.hooks:
             self.hooks.stop()
+
+    def _on_resume_key(self) -> None:
+        log.info("resume hotkey pressed")
+        self.control.resume()
 
     def _on_kill_switch(self) -> None:
         log.warning("kill switch pressed")
@@ -223,8 +229,10 @@ class Engine:
         from jarvis.brain.computer import ToolError
         from jarvis.brain.gate import HandedOff, ToolDenied
 
-        async def gated(fn):
-            async with self.manual_action():
+        async def gated(fn, read_only: bool = False):
+            # looking (screenshot, zoom, snapshot) neither starts a task nor is refused while paused
+            scope = contextlib.nullcontext() if read_only else self.manual_action()
+            async with scope:
                 try:
                     out = await fn()
                 except HandedOff as e:
@@ -233,14 +241,18 @@ class Engine:
                     raise RpcError(ACTION_FAILED, str(e)) from e
                 return {"content": out.content}
 
+        read_only_actions = {"screenshot", "zoom", "cursor_position"}
+
         async def computer_act(action: str, input: dict | None = None):
             agent.gate.turn += 1  # each MCP call counts as a turn for one-shot approvals
-            return await gated(lambda: agent.computer.execute(str(action), dict(input or {})))
+            return await gated(lambda: agent.computer.execute(str(action), dict(input or {})),
+                               read_only=str(action) in read_only_actions)
 
         async def shortcut_run(name: str, input: dict | None = None):
             if agent.shortcuts is None:
                 raise RpcError(ACTION_FAILED, "shortcuts are not available")
-            return await gated(lambda: agent.shortcuts.run(str(name), dict(input or {})))
+            return await gated(lambda: agent.shortcuts.run(str(name), dict(input or {})),
+                               read_only=str(name) == "now_playing")
 
         async def handoff(message: str, reason: str = "other"):
             agent.narrator.say(message)
@@ -254,6 +266,20 @@ class Engine:
             if approved:
                 agent.gate.grant_approval()
             return {"approved": approved}
+
+        async def uia_snapshot():
+            if agent.uia is None:
+                raise RpcError(ACTION_FAILED, "UI Automation is not available")
+            return await gated(agent.uia.snapshot, read_only=True)
+
+        async def uia_act(id: int, action: str, value: str = ""):
+            if agent.uia is None:
+                raise RpcError(ACTION_FAILED, "UI Automation is not available")
+            agent.gate.turn += 1
+            return await gated(lambda: agent.uia.run(int(id), str(action), str(value)))
+
+        d.register("uia.snapshot", uia_snapshot)
+        d.register("uia.act", uia_act)
 
         def narrate(text: str):
             agent.narrator.milestone(str(text))
@@ -302,16 +328,18 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
         from jarvis.brain.shortcuts import Shortcuts
         from jarvis.platform.windows.apps import WindowsAppLauncher
         from jarvis.platform.windows.media import WindowsMedia
-        from jarvis.platform.windows.uia_inspect import UIAInspector
+        from jarvis.platform.windows.uia_tree import UIATree
         from jarvis.secrets import get_api_key
 
         launcher = WindowsAppLauncher()
+        tree = UIATree()
         shortcuts = Shortcuts(launcher, WindowsMedia(key_tap=engine.driver.tap), launcher.open_uri)
         engine.attach_agent(
             Agent(
                 engine,
                 AnthropicCaller(get_api_key),
-                inspector=UIAInspector(),
+                inspector=tree,
+                uia_tree=tree,
                 open_url=launcher.open_uri,
                 shortcuts=shortcuts,
             )

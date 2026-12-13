@@ -75,6 +75,29 @@ CUSTOM_TOOLS: list[dict] = [
         {"monitor": {"type": "integer"}},
     ),
     _tool(
+        "uia_snapshot",
+        "List the interactive controls (buttons, fields, menu items, checkboxes...) of the foreground window "
+        "from Windows UI Automation, numbered, with names, states and positions. More precise than a "
+        "screenshot for native apps such as Settings, File Explorer or Notepad. Web pages and custom-drawn "
+        "apps may expose little; use screenshots there.",
+        {},
+    ),
+    _tool(
+        "uia_act",
+        "Act on a control from the last uia_snapshot by its number. click/double_click/right_click use the "
+        "real mouse; invoke/toggle/select/expand/collapse/focus use UI Automation; set_value replaces a "
+        "field's text; type clicks the field and types.",
+        {
+            "id": {"type": "integer"},
+            "action": {
+                "type": "string",
+                "enum": ["click", "double_click", "right_click", "invoke", "toggle", "select", "expand",
+                         "collapse", "focus", "set_value", "type"],  # fmt: skip
+            },
+            "value": {"type": "string", "description": "Text for set_value or type; empty otherwise."},
+        },
+    ),
+    _tool(
         "launch_app",
         "Start an installed app by name (desktop or Store app), e.g. 'Spotify', 'Notepad', 'Settings'. "
         "Faster and more reliable than clicking through the Start menu.",

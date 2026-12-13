@@ -217,6 +217,23 @@ async def key(combo: str, repeat: int = 1) -> list:
     return await _act("key", text=combo, repeat=repeat)
 
 
+# ------------------------------------------------------------------ UI Automation
+@server.tool()
+async def uia_snapshot() -> list:
+    """Numbered list of the foreground window's interactive controls (names, states, positions) from
+    Windows UI Automation. More precise than screenshots for native apps."""
+    res = await engine.call("uia.snapshot")
+    return _to_mcp(res["content"])
+
+
+@server.tool()
+async def uia_act(id: int, action: str, value: str = "") -> list:
+    """Act on a control from the last uia_snapshot: click, double_click, right_click, invoke, toggle, select,
+    expand, collapse, focus, set_value (replace text) or type (click then type)."""
+    res = await engine.call("uia.act", {"id": id, "action": action, "value": value})
+    return _to_mcp(res["content"])
+
+
 # ------------------------------------------------------------------ shortcuts
 @server.tool()
 async def launch_app(name: str) -> list:

@@ -23,6 +23,7 @@ from jarvis.safety.takeover import MotionFilter
 log = logging.getLogger(__name__)
 
 VK_BACK = 0x08
+VK_RETURN = 0x0D
 VK_SHIFT, VK_CONTROL, VK_MENU = 0x10, 0x11, 0x12
 
 
@@ -37,6 +38,7 @@ class WindowsInputHooks(InputHooks):
         self._ready = threading.Event()
         self._on_user_input: Callable[[str], None] = lambda kind: None
         self._on_kill: Callable[[], None] = lambda: None
+        self._on_resume: Callable[[], None] = lambda: None
         self._motion = MotionFilter(threshold=4, settle=0.3)
         self.last_user_input_at: float = 0.0
         # keep references so ctypes callbacks are not garbage collected
@@ -44,10 +46,16 @@ class WindowsInputHooks(InputHooks):
         self._kbd_proc = win32.HOOKPROC(self._kbd_cb)
 
     # ------------------------------------------------------------ public
-    def start(self, on_user_input: Callable[[str], None], on_kill: Callable[[], None]) -> None:
+    def start(
+        self,
+        on_user_input: Callable[[str], None],
+        on_kill: Callable[[], None],
+        on_resume: Callable[[], None] | None = None,
+    ) -> None:
         if self._thread:
             return
         self._on_user_input, self._on_kill = on_user_input, on_kill
+        self._on_resume = on_resume or (lambda: None)
         self._thread = threading.Thread(target=self._run, name="jarvis-input-hooks", daemon=True)
         self._thread.start()
         if not self._ready.wait(2.0):
@@ -104,8 +112,11 @@ class WindowsInputHooks(InputHooks):
                 info = ctypes.cast(lparam, ctypes.POINTER(win32.KBDLLHOOKSTRUCT)).contents
                 injected = info.flags & (win32.LLKHF_INJECTED | win32.LLKHF_LOWER_IL_INJECTED)
                 if not injected and wparam in (win32.WM_KEYDOWN, win32.WM_SYSKEYDOWN):
-                    if info.vkCode == VK_BACK and _down(VK_CONTROL) and _down(VK_MENU) and _down(VK_SHIFT):
+                    combo = _down(VK_CONTROL) and _down(VK_MENU)
+                    if info.vkCode == VK_BACK and combo and _down(VK_SHIFT):
                         self._on_kill()
+                    elif info.vkCode == VK_RETURN and combo and not _down(VK_SHIFT):
+                        self._on_resume()
                     else:
                         self._fire("keyboard")
         except Exception:

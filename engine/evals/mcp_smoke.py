@@ -42,6 +42,11 @@ async def main(out: str | None) -> int:
                     f.write(base64.b64decode(img.data))
                 print("   saved", out)
 
+            t = time.perf_counter()
+            r = await session.call_tool("uia_snapshot", {})
+            first = r.content[0].text.splitlines()
+            print(f"uia_snapshot ({time.perf_counter() - t:.2f}s):", first[0][:110], f"(+{len(first) - 1} lines)")
+
             r = await session.call_tool("narrate", {"text": "Jarvis MCP smoke test."})
             print("narrate:", r.content[0].text)
 

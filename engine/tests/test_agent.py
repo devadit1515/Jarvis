@@ -367,3 +367,104 @@ async def test_spotify_search_opens_uri(make):
     rig = with_shortcuts(make(resp(custom("spotify_search", query="Blinding Lights")), resp(text("Ok."))))
     await run(rig)
     assert rig.uris == ["spotify:search:Blinding%20Lights"]
+
+
+# ---------------------------------------------------------------- UI Automation
+from jarvis.platform.windows.uia_tree import UiaElement
+
+
+class FakeTree:
+    def __init__(self, elements):
+        self.elements = elements
+        self.last = []
+        self.patterns = []
+
+    def snapshot(self, hwnd):
+        self.last = self.elements
+        return "Settings", self.elements
+
+    def element_rect(self, eid):
+        return self.elements[eid - 1].rect
+
+    def pattern_action(self, eid, action, value=""):
+        self.patterns.append((eid, action, value))
+        return {"toggle": "toggled", "set_value": "value set"}.get(action, action)
+
+    # inspector protocol
+    def at(self, x, y):
+        return None
+
+    def focused(self):
+        return None
+
+
+def el(i, name, role, rect, **kw):
+    base = dict(focused=False, enabled=True, is_password=False, value="", toggle="", expanded="")
+    base.update(kw)
+    return UiaElement(i, name, role, rect, **base)
+
+
+def with_uia(rig, elements):
+    from jarvis.brain.uia_tools import UiaTools
+
+    tree = FakeTree(elements)
+    rig.agent.uia = UiaTools(tree, rig.agent.computer)
+    rig.tree = tree
+    return rig
+
+
+SETTINGS_ELEMENTS = [
+    el(1, "Night light", "button", Rect(400, 300, 200, 40), toggle="off"),
+    el(2, "Delete account", "button", Rect(400, 400, 200, 40)),
+    el(3, "Password", "edit", Rect(400, 500, 300, 30), is_password=True),
+]
+
+
+async def test_uia_snapshot_lists_elements(make):
+    rig = with_uia(make(resp(custom("uia_snapshot")), resp(text("Ok."))), SETTINGS_ELEMENTS)
+    await run(rig)
+    listing = last_results(rig, 1)[0]["content"][0]["text"]
+    assert '[1] button "Night light" off at (500,320)' in listing
+    assert "[3] edit \"Password\" password" in listing
+
+
+async def test_uia_click_is_visible_real_click(make):
+    rig = with_uia(make(resp(custom("uia_snapshot")), resp(custom("uia_act", id=1, action="click", value="")),
+                        resp(text("Done."))), SETTINGS_ELEMENTS)  # fmt: skip
+    await run(rig)
+    assert rig.driver.pos == (500, 320)
+    assert len(presses(rig)) == 1
+
+
+async def test_uia_pattern_action_moves_cursor_first(make):
+    rig = with_uia(make(resp(custom("uia_snapshot")), resp(custom("uia_act", id=1, action="toggle", value="")),
+                        resp(text("Done."))), SETTINGS_ELEMENTS)  # fmt: skip
+    rig.engine.actuator.speed = __import__("jarvis.actuators.motion", fromlist=["Speed"]).Speed.NORMAL
+    rig.engine.actuator._sleep = lambda s: None
+    await run(rig)
+    assert rig.tree.patterns == [(1, "toggle", "")]
+    assert rig.driver.pos == (500, 320)
+    assert presses(rig) == []
+
+
+async def test_uia_risky_element_needs_confirmation(make):
+    rig = with_uia(make(resp(custom("uia_snapshot")), resp(custom("uia_act", id=2, action="invoke", value="")),
+                        resp(text("Ok.")), answers=["no"]), SETTINGS_ELEMENTS)  # fmt: skip
+    await run(rig)
+    card = next(p for m, p in rig.events if m == "card")
+    assert "Delete account" in card["title"]
+    assert rig.tree.patterns == []
+
+
+async def test_uia_set_value_on_password_hands_off(make):
+    rig = with_uia(make(resp(custom("uia_snapshot")), resp(custom("uia_act", id=3, action="set_value", value="pw")),
+                        resp(text("Ok.")), answers=["done"]), SETTINGS_ELEMENTS)  # fmt: skip
+    await run(rig)
+    assert next(p for m, p in rig.events if m == "card")["kind"] == "handoff"
+    assert rig.tree.patterns == []
+
+
+async def test_uia_stale_id_is_an_error(make):
+    rig = with_uia(make(resp(custom("uia_act", id=7, action="click", value="")), resp(text("Ok."))), SETTINGS_ELEMENTS)
+    await run(rig)
+    assert "uia_snapshot" in last_results(rig, 1)[0]["content"]

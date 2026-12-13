@@ -167,7 +167,8 @@ class ComputerTools:
     # ---------------------------------------------------------- dispatch
     async def execute(self, name: str, inp: dict) -> ToolOutput:
         """Runs one member call. Raises ToolError/ToolDenied/HandedOff/TaskInterrupted."""
-        self.control.check()
+        if name not in ("screenshot", "zoom", "cursor_position"):
+            self.control.check()
         th = asyncio.to_thread
 
         if name == "screenshot":

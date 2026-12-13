@@ -72,7 +72,12 @@ class InputHooks(ABC):
     """Watches for physical (non-injected) user input."""
 
     @abstractmethod
-    def start(self, on_user_input: Callable[[str], None], on_kill: Callable[[], None]) -> None: ...
+    def start(
+        self,
+        on_user_input: Callable[[str], None],
+        on_kill: Callable[[], None],
+        on_resume: Callable[[], None] | None = None,
+    ) -> None: ...
 
     @abstractmethod
     def stop(self) -> None: ...
