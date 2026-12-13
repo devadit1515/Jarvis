@@ -80,9 +80,14 @@ async def test_ping_and_move_with_events(rig):
     assert r["result"] == "pong"
     r, events = await rpc(ws, "input.move", {"x": 500, "y": 300}, id=2)
     assert r["result"]["x"] == 500
+    late = []
+    try:
+        while True:
+            late.append(json.loads(await asyncio.wait_for(ws.recv(), 0.15)))
+    except asyncio.TimeoutError:
+        pass
     methods = [e["method"] for e in events]
-    # events arrive in order, all before the reply
-    assert methods == ["state", "cursor_path", "state"]
+    assert methods == ["state", "cursor_path", "state"], (methods, [e.get("method") for e in late])
     assert [e["params"]["state"] for e in events if e["method"] == "state"] == ["running", "idle"]
     assert engine.driver.pos == (500, 300)
     await ws.close()

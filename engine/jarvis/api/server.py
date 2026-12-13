@@ -6,6 +6,8 @@ import asyncio
 import hmac
 import json
 import logging
+import queue
+import threading
 from typing import Any, Awaitable, Callable
 
 from websockets.asyncio.server import Server, ServerConnection, serve
@@ -69,9 +71,12 @@ class EngineServer:
         self.clients: set[Client] = set()
         self._server: Server | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: int | None = None
+        self._pending: queue.SimpleQueue[tuple[str | bytes, set[str] | None]] = queue.SimpleQueue()
 
     async def start(self) -> int:
         self._loop = asyncio.get_running_loop()
+        self._loop_thread = threading.get_ident()
         self._server = await serve(
             self._handle, self.host, self.port, max_size=16 * 1024 * 1024, process_request=self._check_origin
         )
@@ -86,23 +91,34 @@ class EngineServer:
 
     # ---------------------------------------------------------- broadcast
     def broadcast(self, method: str, params: dict | None = None) -> None:
-        """Thread-safe: may be called from hook or worker threads."""
-        if self._loop is None:
-            return
-        text = notification(method, params)
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-        if running is self._loop:
-            self._fanout(text)
-        else:
-            self._loop.call_soon_threadsafe(self._fanout, text)
+        """Thread-safe: may be called from hook or worker threads.
+
+        Messages from other threads go through a thread-safe queue that the loop
+        drains before it sends anything itself, so an event a worker emitted
+        before returning always reaches clients before the loop's later
+        messages (cross-thread call_soon_threadsafe ordering is not reliable)."""
+        self._post(notification(method, params), None)
 
     def broadcast_binary(self, data: bytes, kinds: set[str] | None = None) -> None:
+        self._post(data, kinds)
+
+    def _post(self, data: str | bytes, kinds: set[str] | None) -> None:
         if self._loop is None:
             return
-        self._loop.call_soon_threadsafe(self._fanout, data, kinds)
+        if threading.get_ident() == self._loop_thread:
+            self._drain()
+            self._fanout(data, kinds)
+        else:
+            self._pending.put((data, kinds))
+            self._loop.call_soon_threadsafe(self._drain)
+
+    def _drain(self) -> None:
+        while True:
+            try:
+                data, kinds = self._pending.get_nowait()
+            except queue.Empty:
+                return
+            self._fanout(data, kinds)
 
     def _fanout(self, data: str | bytes, kinds: set[str] | None = None) -> None:
         for c in list(self.clients):
@@ -148,6 +164,7 @@ class EngineServer:
     async def _reply(self, client: Client, message: str) -> None:
         reply = await self.dispatcher.handle_text(message, context=client)
         if reply is not None:
+            self._drain()  # events produced while handling go out before the reply
             await client.send(reply)
 
     async def _authenticate(self, conn: ServerConnection) -> Client | None:
