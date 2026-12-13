@@ -41,7 +41,11 @@ function selectTab(i: number): void {
     t.tab.setAttribute('aria-selected', String(i === j))
     t.view.hidden = i !== j
   })
-  if (i === 1) void loadSettings()
+  if (i === 1) {
+    void loadSettings()
+    void loadMemory()
+    void loadLoginItem()
+  }
 }
 tabs.forEach((t, i) => t.tab.addEventListener('click', () => selectTab(i)))
 
@@ -53,15 +57,19 @@ function renderStatus(s: EngineStatus): void {
   connEl.dataset.phase = s.phase
   connText.textContent = connected
     ? `Connected${s.version ? ` · v${s.version}` : ''}`
-    : s.phase === 'connecting'
-      ? 'Connecting'
+    : s.firstRun
+      ? 'Setting up'
+      : s.phase === 'connecting'
+        ? 'Connecting'
       : s.phase === 'stopped'
         ? 'Stopped'
         : 'Disconnected'
   connEl.title = s.detail
   agentStateEl.dataset.state = connected ? s.state : 'offline'
   agentStateEl.textContent = !connected
-    ? 'Engine offline'
+    ? s.firstRun
+      ? 'Setting up Jarvis (first run, a few minutes)…'
+      : 'Engine offline'
     : s.state === 'running'
       ? 'Working'
       : s.state === 'paused'
@@ -227,6 +235,74 @@ settingsForm.addEventListener('change', (e) => {
 })
 maxEdge.addEventListener('input', () => (maxEdgeOut.textContent = `${maxEdge.value} px`))
 settingsForm.addEventListener('submit', (e) => e.preventDefault())
+
+// ------------------------------------------------------------------ memory
+
+const memoryList = $<HTMLUListElement>('memory-list')
+const memoryStatus = $('memory-status')
+
+async function loadMemory(): Promise<void> {
+  const res = await api.memoryList()
+  memoryList.replaceChildren()
+  if (!res.ok) {
+    memoryStatus.dataset.tone = 'error'
+    memoryStatus.textContent = status?.phase === 'connected' ? `Couldn't load memory: ${res.error.message}` : ''
+    return
+  }
+  memoryStatus.dataset.tone = ''
+  const entries = Object.entries(res.value ?? {})
+  memoryStatus.textContent = entries.length ? '' : 'Nothing remembered yet.'
+  for (const [key, value] of entries) {
+    const li = document.createElement('li')
+    li.className = 'memory__item'
+    const text = document.createElement('div')
+    text.className = 'memory__text'
+    const k = document.createElement('span')
+    k.className = 'memory__key'
+    k.textContent = key
+    const v = document.createElement('span')
+    v.className = 'memory__value'
+    v.textContent = String(value)
+    text.append(k, v)
+    const forget = document.createElement('button')
+    forget.type = 'button'
+    forget.className = 'btn btn--ghost btn--small'
+    forget.textContent = 'Forget'
+    forget.setAttribute('aria-label', `Forget ${key}`)
+    forget.addEventListener('click', async () => {
+      forget.disabled = true
+      const r = await api.memoryForget(key)
+      if (r.ok) {
+        li.remove()
+        if (!memoryList.childElementCount) memoryStatus.textContent = 'Nothing remembered yet.'
+      } else {
+        forget.disabled = false
+        memoryStatus.dataset.tone = 'error'
+        memoryStatus.textContent = `Couldn't forget that: ${r.error.message}`
+      }
+    })
+    li.append(text, forget)
+    memoryList.appendChild(li)
+  }
+}
+$('memory-refresh').addEventListener('click', () => void loadMemory())
+
+// ------------------------------------------------------------------ app
+
+const loginInput = $<HTMLInputElement>('login-item')
+const loginHint = $('login-hint')
+
+async function loadLoginItem(): Promise<void> {
+  const s = await api.loginItem()
+  loginInput.checked = s.openAtLogin
+  loginInput.disabled = !s.supported
+  loginHint.textContent = s.supported ? 'Runs in the tray after you sign in to Windows.' : 'Available in the installed app.'
+}
+loginInput.addEventListener('change', async () => {
+  const s = await api.setLoginItem(loginInput.checked)
+  loginInput.checked = s.openAtLogin
+})
+$('open-setup').addEventListener('click', () => api.openSetup())
 
 // ------------------------------------------------------------------ cursor test
 

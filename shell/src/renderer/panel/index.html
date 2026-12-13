@@ -52,7 +52,7 @@
             <label class="switch">
               <span class="switch__text">
                 <span class="switch__title">Talk to Jarvis</span>
-                <span class="field__hint">Opens the microphone. Hold Ctrl+Win to talk.</span>
+                <span class="field__hint">Opens the microphone. Hold Shift+Win to talk.</span>
               </span>
               <input id="voice" name="voice" type="checkbox" role="switch" />
               <span class="switch__track" aria-hidden="true"></span>
@@ -103,6 +103,29 @@
           </div>
           <p id="settings-status" class="settings__status" role="status"></p>
         </form>
+
+        <section class="memory" aria-labelledby="memory-title">
+          <div class="memory__head">
+            <h2 id="memory-title" class="diag__title">Memory</h2>
+            <button id="memory-refresh" type="button" class="btn btn--ghost btn--small">Refresh</button>
+          </div>
+          <p class="field__hint">Preferences Jarvis remembers, like your browser or music app.</p>
+          <ul id="memory-list" class="memory__list"></ul>
+          <p id="memory-status" class="settings__status" role="status"></p>
+        </section>
+
+        <section class="app">
+          <h2 class="diag__title">App</h2>
+          <label class="switch">
+            <span class="switch__text">
+              <span class="switch__title">Start Jarvis when I sign in</span>
+              <span id="login-hint" class="field__hint">Runs in the tray after you sign in to Windows.</span>
+            </span>
+            <input id="login-item" type="checkbox" role="switch" />
+            <span class="switch__track" aria-hidden="true"></span>
+          </label>
+          <button id="open-setup" type="button" class="btn btn--ghost">Run setup again</button>
+        </section>
 
         <section class="diag">
           <h2 class="diag__title">Engine</h2>

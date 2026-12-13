@@ -14,6 +14,26 @@ export interface ShellPlatform {
   killProcessTree(pid: number): void
   /** Default location of the engine's runtime.json. */
   defaultRuntimeFile(): string
+  /** How to start the engine: `uv run` on the repo in dev, the bundled uv + engine when packaged. */
+  engineLaunch(opts: EngineLaunchOptions): EngineLaunch
+}
+
+export interface EngineLaunchOptions {
+  packaged: boolean
+  /** Dev: the repository root (engine/ lives under it). */
+  repoRoot: string
+  /** Packaged: Electron's resources directory (uv executable and engine/ are bundled there). */
+  resourcesPath: string
+}
+
+export interface EngineLaunch {
+  command: string
+  args: string[]
+  cwd: string
+  /** Extra environment for the engine process. */
+  env: Record<string, string>
+  /** Packaged and the engine environment does not exist yet: uv will download Python and dependencies. */
+  firstRun: boolean
 }
 
 let instance: ShellPlatform | null = null

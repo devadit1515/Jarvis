@@ -37,6 +37,10 @@ export class ShellBridge {
   onConnection: (connected: boolean) => void = () => undefined
   private voice = false
   private micUnavailable = false
+  private firstRun = false
+  onOnboardingNeeded: () => void = () => undefined
+  onVoiceInstall: (event: EngineEvents['voice_install']) => void = () => undefined
+  onVoiceReady: () => void = () => undefined
 
   constructor(
     private readonly overlays: OverlayManager,
@@ -55,7 +59,8 @@ export class ShellBridge {
       activeDisplayId: this.activeDisplayId,
       cursor: this.cursor,
       voice: this.voice,
-      micUnavailable: this.micUnavailable
+      micUnavailable: this.micUnavailable,
+      setup: this.firstRun
     }
   }
 
@@ -104,6 +109,13 @@ export class ShellBridge {
       this.overlays.broadcast({ type: 'voice', enabled: voice, unavailable: this.micUnavailable })
     }
     this.onSettings(settings)
+  }
+
+  /** Packaged first run: the engine environment is being installed. */
+  setFirstRun(active: boolean): void {
+    if (active === this.firstRun) return
+    this.firstRun = active
+    this.overlays.broadcast({ type: 'setup', active })
   }
 
   setMicUnavailable(unavailable: boolean): void {
@@ -217,6 +229,17 @@ export class ShellBridge {
       case 'settings':
         if (params && typeof params === 'object') this.setSettings(params as Settings)
         break
+      case 'onboarding':
+        if ((params as EngineEvents['onboarding'])?.needed) this.onOnboardingNeeded()
+        break
+      case 'voice':
+        if ((params as EngineEvents['voice'])?.ready) this.onVoiceReady()
+        break
+      case 'voice_install': {
+        const p = params as EngineEvents['voice_install']
+        if (p && typeof p.status === 'string') this.onVoiceInstall(p)
+        break
+      }
       default:
         // Unknown events are ignored by design (forward compatibility).
         break

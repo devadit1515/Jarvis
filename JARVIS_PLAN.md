@@ -24,7 +24,7 @@ The reference product is HeyClicky. Its open-source repo (github.com/farzaa/clic
 
 ## 2. What the finished product does
 
-1. **Summon.** The user says "Hey Jarvis" (a custom openWakeWord model) or holds the push-to-talk hotkey (Ctrl+Win). A small orb at the edge of the screen pulses with the live microphone level.
+1. **Summon.** The user says "Hey Jarvis" (a custom openWakeWord model) or holds the push-to-talk hotkey (Shift+Win). A small orb at the edge of the screen pulses with the live microphone level.
 2. **Understand.** Local streaming STT shows a live caption. Silero VAD and turn detection decide when the user has finished.
 3. **Acknowledge fast.** Within about 1.2 s the assistant speaks a short line ("On it, opening Spotify"). TTS streams sentence by sentence.
 4. **Act visibly.**

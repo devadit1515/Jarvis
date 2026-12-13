@@ -1,6 +1,6 @@
-import { app, ipcMain, screen, type IpcMainInvokeEvent } from 'electron'
+import { app, clipboard, ipcMain, screen, type IpcMainInvokeEvent } from 'electron'
 import { resolve } from 'node:path'
-import { Channels, type ControlAction, type Result } from '../shared/ipc'
+import { Channels, type ControlAction, type LoginItemState, type Result, type SetupState } from '../shared/ipc'
 import { RpcErrorCode, type RpcMethod, type RpcMethods, type Settings } from '../shared/protocol'
 import { AudioBridge } from './audio'
 import { ShellBridge } from './bridge'
@@ -9,6 +9,7 @@ import { EngineSupervisor } from './engineSupervisor'
 import { OverlayManager } from './overlays'
 import { PanelWindow } from './panel'
 import { platform } from './platform'
+import { SetupWindow } from './setup'
 import { registerShortcuts, unregisterShortcuts } from './shortcuts'
 import { TrayController } from './tray'
 import { hardenSecurity } from './windows'
@@ -17,7 +18,7 @@ import { hardenSecurity } from './windows'
 if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) {
   app.quit()
 } else {
-  app.setAppUserModelId('local.jarvis.shell')
+  app.setAppUserModelId('local.jarvis.desktop')
   void app.whenReady().then(main)
 }
 
@@ -31,7 +32,14 @@ function main(): void {
   const repoRoot = process.env.JARVIS_REPO_ROOT || resolve(app.getAppPath(), '..')
 
   const panel = new PanelWindow()
-  const supervisor = new EngineSupervisor({ mode: attach ? 'attach' : 'spawn', repoRoot, runtimeFile })
+  const setup = new SetupWindow()
+  const supervisor = new EngineSupervisor({
+    mode: attach ? 'attach' : 'spawn',
+    repoRoot,
+    runtimeFile,
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath
+  })
   const client = supervisor.client
 
   // OverlayManager and ShellBridge reference each other through this host shim.
@@ -66,6 +74,7 @@ function main(): void {
 
   // ---------------------------------------------------------------- audio (Phase 7)
   let playbackWarned = false
+  let setupMicCheck = false
   audio = new AudioBridge({
     sendBinary: (frame) => client.sendBinary(frame),
     connected: () => client.connected,
@@ -76,16 +85,46 @@ function main(): void {
         console.warn(`[audio] audio.playback rejected: ${res.error.message}`)
       })
     },
-    onLevel: (level) => b.micLevel(level),
+    onLevel: (level) => {
+      b.micLevel(level)
+      if (setupMicCheck) setup.send({ type: 'micLevel', level })
+    },
     onStatus: (status) => {
       panel.send({ type: 'audio', audio: status })
+      setup.send({ type: 'audio', audio: status })
       b.setMicUnavailable(status.micUnavailable)
     }
   })
   const audioBridge = audio
   client.audioSink = audioBridge
-  b.onSettings = (settings) => audioBridge.setVoice(settings.voice)
+  b.onSettings = (settings) => {
+    audioBridge.setVoice(settings.voice)
+    setup.send({ type: 'settings', settings })
+  }
   b.onConnection = () => audioBridge.onConnection()
+  setup.onHidden = () => {
+    setupMicCheck = false
+    audioBridge.setMicCheck(false)
+  }
+
+  // ---------------------------------------------------------------- setup wizard (Phase 9)
+  const pushOnboarding = async (): Promise<void> => {
+    const res = await call('onboarding.status', undefined)
+    if (res.ok) setup.send({ type: 'onboarding', status: res.value })
+  }
+  b.onOnboardingNeeded = () => {
+    // The engine refused an action because first-run consent is missing; the user just asked for something.
+    setup.open(true)
+    void pushOnboarding()
+  }
+  b.onVoiceInstall = (event) => {
+    setup.send({ type: 'voiceInstall', event })
+    if (event.status === 'done' || event.status === 'error') void pushOnboarding()
+  }
+  b.onVoiceReady = () => {
+    setup.send({ type: 'voiceReady' })
+    void pushOnboarding()
+  }
 
   // ---------------------------------------------------------------- engine wiring
   client.on('event', (name, params) => b.handleEvent(name, params))
@@ -94,17 +133,25 @@ function main(): void {
     if (w.settings) b.setSettings(w.settings)
     b.setConnected(true)
     b.applyState(w.state ?? 'idle', null)
+    // First launch (or consent withdrawn): open the wizard without taking focus.
+    void call('onboarding.status', undefined).then((res) => {
+      if (res.ok && !res.value.consent_accepted) setup.open(false)
+      if (res.ok) setup.send({ type: 'onboarding', status: res.value })
+    })
   })
   supervisor.on('status', (status) => {
     if (status.phase !== 'connected') b.setConnected(false)
     tray.update(status)
     panel.send({ type: 'status', status })
+    setup.send({ type: 'status', status })
+    b.setFirstRun(status.firstRun && status.phase !== 'connected')
   })
   b.onStateChange = (state, reason) => supervisor.setAgentState(state, reason)
 
   // ---------------------------------------------------------------- tray, shortcuts
   const tray = new TrayController({
     openPanel: () => panel.show(),
+    openSetup: () => setup.open(true),
     pause: () => void control('pause'),
     resume: () => void control('resume'),
     kill: () => void control('kill'),
@@ -164,6 +211,62 @@ function main(): void {
     if (action !== 'pause' && action !== 'resume' && action !== 'kill') return badParams()
     return control(action)
   })
+  ipcMain.handle(Channels.panelMemoryList, () => call('memory.list', undefined))
+  ipcMain.handle(Channels.panelMemoryForget, (_e, key: unknown) => {
+    if (typeof key !== 'string' || !key) return badParams()
+    return call('memory.forget', { key })
+  })
+  // Start at login only makes sense for the installed app; a dev build would register bare electron.exe.
+  const loginItem = (): LoginItemState => ({
+    supported: app.isPackaged,
+    openAtLogin: app.isPackaged ? app.getLoginItemSettings().openAtLogin : false
+  })
+  ipcMain.handle(Channels.panelLoginItemGet, () => loginItem())
+  ipcMain.handle(Channels.panelLoginItemSet, (_e, on: unknown) => {
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on === true })
+    return loginItem()
+  })
+  ipcMain.on(Channels.panelOpenSetup, () => setup.open(true))
+
+  // ---------------------------------------------------------------- IPC: setup wizard
+  const fromSetup = (e: Electron.IpcMainEvent | IpcMainInvokeEvent): boolean => setup.webContents === e.sender
+  ipcMain.handle(Channels.setupState, (): SetupState => ({ status: supervisor.status, settings: b.settings, audio: audioBridge.status }))
+  ipcMain.handle(Channels.setupOnboarding, () => call('onboarding.status', undefined))
+  ipcMain.handle(Channels.setupAcceptConsent, async (e) => {
+    if (!fromSetup(e)) return badParams()
+    const res = await call('settings.set', { consent_accepted: true })
+    if (res.ok) b.setSettings(res.value)
+    return res
+  })
+  ipcMain.handle(Channels.setupSetApiKey, async (e, key: unknown) => {
+    // The key is passed straight through to the engine and never logged or kept here.
+    if (!fromSetup(e) || typeof key !== 'string' || !key.trim()) return badParams()
+    return call('secrets.set_api_key', { key: key.trim() })
+  })
+  ipcMain.handle(Channels.setupSetVoice, async (e, patch: unknown) => {
+    if (!fromSetup(e)) return badParams()
+    const p = (patch ?? {}) as Record<string, unknown>
+    const clean: Partial<Settings> = {}
+    if (typeof p.voice === 'boolean') clean.voice = p.voice
+    if (typeof p.wake_word === 'boolean') clean.wake_word = p.wake_word
+    if (!Object.keys(clean).length) return badParams()
+    const res = await call('settings.set', clean)
+    if (res.ok) b.setSettings(res.value)
+    return res
+  })
+  ipcMain.handle(Channels.setupInstallVoice, (e) => (fromSetup(e) ? call('voice.install', undefined) : badParams()))
+  ipcMain.on(Channels.setupMicCheck, (e, on: unknown) => {
+    if (!fromSetup(e)) return
+    setupMicCheck = on === true
+    audioBridge.setMicCheck(setupMicCheck)
+  })
+  ipcMain.on(Channels.setupCopy, (e, text: unknown) => {
+    if (fromSetup(e) && typeof text === 'string' && text.length < 200) clipboard.writeText(text)
+  })
+  ipcMain.on(Channels.setupClose, (e) => {
+    if (fromSetup(e)) setup.hide()
+  })
+
   ipcMain.handle(Channels.panelCursorTest, async (): Promise<Result<null>> => {
     for (const [x, y] of cursorTestPoints(b.monitors)) {
       const res = await call('input.move', { x, y }, 20000)
@@ -191,10 +294,12 @@ function main(): void {
     if (cleaned) return
     cleaned = true
     panel.setQuitting()
+    setup.setQuitting()
     unregisterShortcuts()
     supervisor.stop()
     audioBridge.destroy()
     overlays.destroy()
+    setup.destroy()
     tray.destroy()
   })
 }

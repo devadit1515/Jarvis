@@ -644,3 +644,81 @@ main {
 .voice__status[data-tone='error'] {
   color: var(--danger);
 }
+
+/* ------------------------------------------------------------ memory and app */
+
+.memory,
+.app {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.memory__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.memory__head .diag__title {
+  margin: 0;
+}
+
+.memory .field__hint {
+  margin-top: 4px;
+}
+
+.memory__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+
+.memory__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.memory__key {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.memory__value {
+  overflow-wrap: anywhere;
+}
+
+.btn--small {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.app .diag__title {
+  margin-bottom: 0;
+}
+
+.app .switch {
+  align-self: stretch;
+}

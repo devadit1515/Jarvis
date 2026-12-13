@@ -6,6 +6,7 @@ import type { EngineStatus } from '../shared/ipc'
 
 export interface TrayActions {
   openPanel(): void
+  openSetup(): void
   pause(): void
   resume(): void
   kill(): void
@@ -64,6 +65,7 @@ export class TrayController {
         { label: `Jarvis: ${stateLabel}`, enabled: false },
         { type: 'separator' },
         { label: 'Open panel', click: () => this.actions.openPanel() },
+        { label: 'Setup…', click: () => this.actions.openSetup() },
         {
           label: paused ? 'Resume' : 'Pause',
           enabled: connected,

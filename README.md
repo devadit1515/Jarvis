@@ -52,7 +52,7 @@ uv run jarvis-dev status
 
 ## Voice
 
-Say "Hey Jarvis", or hold Ctrl+Win and talk. Everything runs on your PC: Silero VAD, the pre-trained openWakeWord `hey_jarvis` model (licensed for personal, non-commercial use only), Moonshine medium-streaming for speech to text, and Kokoro for speech. Talking over Jarvis stops its speech and pauses it. Say "continue" to let it carry on, or "stop" to cancel. Every question also appears on screen with buttons, so it works with the sound off. Benchmarks are in `docs/spike4_voice.md`.
+Say "Hey Jarvis", or hold Shift+Win and talk. Everything runs on your PC: Silero VAD, the pre-trained openWakeWord `hey_jarvis` model (licensed for personal, non-commercial use only), Moonshine medium-streaming for speech to text, and Kokoro for speech. Talking over Jarvis stops its speech and pauses it. Say "continue" to let it carry on, or "stop" to cancel. Every question also appears on screen with buttons, so it works with the sound off. Benchmarks are in `docs/spike4_voice.md`.
 
 `uv run python engine/evals/voice_smoke.py` checks the voice stack end to end with synthetic speech (no microphone needed).
 

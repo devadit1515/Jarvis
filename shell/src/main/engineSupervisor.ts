@@ -6,7 +6,6 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { join } from 'node:path'
 import type { EngineStatus } from '../shared/ipc'
 import type { AgentState, RuntimeInfo, WelcomeMessage } from '../shared/protocol'
 import { EngineClient } from './engineClient'
@@ -19,12 +18,17 @@ const CONNECT_RETRY_MS = 500
 const CONNECT_RETRY_MAX_MS = 3000
 /** Spawned engine that never answers within this window is restarted. */
 const SPAWN_CONNECT_DEADLINE_MS = 60000
+/** Packaged first run: uv downloads Python and every dependency before the engine can start. */
+const FIRST_RUN_CONNECT_DEADLINE_MS = 20 * 60000
+const FIRST_RUN_DETAIL = 'Setting up Jarvis (first run, a few minutes)…'
 const RESTART_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000]
 const HEALTHY_RESET_MS = 60000
 
 export interface SupervisorOptions {
   mode: 'spawn' | 'attach'
   repoRoot: string
+  packaged: boolean
+  resourcesPath: string
   runtimeFile: string
 }
 
@@ -51,6 +55,7 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
   constructor(private readonly opts: SupervisorOptions) {
     super()
     this._status = {
+      firstRun: false,
       phase: 'connecting',
       mode: opts.mode,
       port: null,
@@ -107,11 +112,16 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
     // it marks this connection privileged (card answers, resume, settings, audio.playback, input).
     // runtime.json's token stays readable by any local process, so attach mode is unprivileged.
     this.shellToken = randomBytes(32).toString('base64url')
-    const engineDir = join(this.opts.repoRoot, 'engine')
+    const launch = platform().engineLaunch({
+      packaged: this.opts.packaged,
+      repoRoot: this.opts.repoRoot,
+      resourcesPath: this.opts.resourcesPath
+    })
     // JARVIS_WATCH_STDIN: the engine exits when our end of its stdin pipe closes, so a crashed or
     // force-killed shell never leaves an orphaned engine holding the input hooks.
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...launch.env,
       JARVIS_PORT: String(this.port),
       JARVIS_TOKEN: this.token,
       JARVIS_SHELL_TOKEN: this.shellToken,
@@ -120,11 +130,17 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
     }
     // Never hand the attach override down to the child.
     delete env.JARVIS_ATTACH
-    this.setStatus({ phase: 'connecting', port: this.port, detail: 'Starting engine' })
+    this.setStatus({
+      phase: 'connecting',
+      port: this.port,
+      firstRun: launch.firstRun,
+      detail: launch.firstRun ? FIRST_RUN_DETAIL : 'Starting engine'
+    })
+    if (launch.firstRun) console.log('[shell] first run: the engine environment is being installed')
     let child: ChildProcess
     try {
-      child = spawn('uv', ['run', '--project', engineDir, 'jarvis-engine'], {
-        cwd: engineDir,
+      child = spawn(launch.command, launch.args, {
+        cwd: launch.cwd,
         env,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe']
@@ -204,13 +220,19 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
       } catch (err) {
         if (this.stopping || loopId !== this.connectLoopId) return
         const msg = (err as Error).message
-        if (this.opts.mode === 'spawn' && this.child && Date.now() - startedAt > SPAWN_CONNECT_DEADLINE_MS) {
-          this.restartHungEngine('engine did not accept a connection within 60 s')
+        const deadline = this._status.firstRun ? FIRST_RUN_CONNECT_DEADLINE_MS : SPAWN_CONNECT_DEADLINE_MS
+        if (this.opts.mode === 'spawn' && this.child && Date.now() - startedAt > deadline) {
+          this.restartHungEngine(`engine did not accept a connection within ${Math.round(deadline / 1000)} s`)
           return
         }
         this.setStatus({
           phase: 'connecting',
-          detail: this.opts.mode === 'attach' ? `Waiting for engine (${msg})` : `Waiting for engine to start (${msg})`
+          detail:
+            this.opts.mode === 'attach'
+              ? `Waiting for engine (${msg})`
+              : this._status.firstRun
+                ? FIRST_RUN_DETAIL
+                : `Waiting for engine to start (${msg})`
         })
         setTimeout(() => void attempt(), delay)
         delay = Math.min(delay * 1.5, CONNECT_RETRY_MAX_MS)
@@ -222,6 +244,7 @@ export class EngineSupervisor extends EventEmitter<SupervisorEvents> {
   private onConnected(welcome: WelcomeMessage): void {
     this.pingFailures = 0
     this.setStatus({
+      firstRun: false,
       phase: 'connected',
       version: welcome.version ?? null,
       detail: connectedDetail(this.opts.mode, welcome.privileged),

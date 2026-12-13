@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="%JARVIS_CSP%" />
+    <title>Set up Jarvis</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="head">
+      <div class="brand"><span class="brand__mark" aria-hidden="true"></span><span>Set up Jarvis</span></div>
+      <ol id="steps" class="steps" aria-label="Setup steps">
+        <li data-step="0">Consent</li>
+        <li data-step="1">Claude</li>
+        <li data-step="2">Voice</li>
+        <li data-step="3">Chrome</li>
+        <li data-step="4">Done</li>
+      </ol>
+    </header>
+
+    <div id="engine-banner" class="banner" role="status" hidden></div>
+
+    <main>
+      <!-- 1. Consent -->
+      <section class="step" data-step="0" aria-labelledby="t0">
+        <h1 id="t0">Before Jarvis starts</h1>
+        <p class="lead">Jarvis works on your real desktop. Please read how it behaves, then agree to continue.</p>
+        <ul class="facts">
+          <li>
+            <strong>It uses your real mouse and keyboard.</strong>
+            You will see the cursor move and text appear. An amber border shows whenever Jarvis is in control.
+          </li>
+          <li>
+            <strong>You can take over at any time.</strong>
+            Touch the mouse or keyboard and Jarvis pauses. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> resumes.
+            <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Backspace</kbd> stops the task.
+          </li>
+          <li>
+            <strong>It asks first, and some things stay yours.</strong>
+            Jarvis asks before buying, sending, deleting or installing anything. Passwords, verification codes and CAPTCHAs are handed to you.
+          </li>
+          <li>
+            <strong>Screenshots leave this PC.</strong>
+            To see your screen, Jarvis sends screenshots to Anthropic's API. Voice is processed on this PC.
+          </li>
+        </ul>
+        <p id="consent-state" class="note" role="status"></p>
+      </section>
+
+      <!-- 2. Claude access -->
+      <section class="step" data-step="1" aria-labelledby="t1" hidden>
+        <h1 id="t1">Connect to Claude</h1>
+        <p class="lead">Jarvis needs access to Claude to understand your screen and your requests.</p>
+        <div class="option">
+          <h2>Recommended: sign in with the Claude Console</h2>
+          <p>Open a terminal and run this command, then follow the sign-in page it opens.</p>
+          <div class="code">
+            <code>ant auth login</code>
+            <button id="copy-login" type="button" class="btn btn--ghost btn--small">Copy</button>
+          </div>
+        </div>
+        <div class="option">
+          <h2>Or paste an API key</h2>
+          <p>It is stored in Windows Credential Manager, not in a file.</p>
+          <form id="key-form" class="key">
+            <input id="api-key" type="password" class="input" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="API key" />
+            <button id="save-key" type="submit" class="btn btn--primary">Save key</button>
+          </form>
+        </div>
+        <p id="key-state" class="note" role="status"></p>
+      </section>
+
+      <!-- 3. Voice -->
+      <section class="step" data-step="2" aria-labelledby="t2" hidden>
+        <h1 id="t2">Voice</h1>
+        <p class="lead">Talk to Jarvis instead of typing. Speech is recognised on this PC.</p>
+        <label class="switch">
+          <span class="switch__text"><span class="switch__title">Talk to Jarvis</span><span class="hint">Opens the microphone. Hold <kbd>Ctrl</kbd>+<kbd>Win</kbd> to talk.</span></span>
+          <input id="voice" type="checkbox" role="switch" />
+          <span class="switch__track" aria-hidden="true"></span>
+        </label>
+        <label class="switch">
+          <span class="switch__text"><span class="switch__title">Wake word</span><span class="hint">Start listening when you say "Hey Jarvis".</span></span>
+          <input id="wake" type="checkbox" role="switch" />
+          <span class="switch__track" aria-hidden="true"></span>
+        </label>
+
+        <div id="models" class="option">
+          <h2>Voice models</h2>
+          <p id="models-state">Checking…</p>
+          <div id="models-progress" class="progress" hidden><span class="progress__bar"></span></div>
+          <button id="install-models" type="button" class="btn btn--primary" hidden>Download voice models (about 560 MB)</button>
+        </div>
+
+        <div class="option">
+          <h2>Microphone check</h2>
+          <p>Say a few words after pressing the button.</p>
+          <div class="miccheck">
+            <button id="mic-check" type="button" class="btn btn--ghost">Test microphone</button>
+            <div class="meter" aria-hidden="true"><span id="meter-bar" class="meter__bar"></span></div>
+          </div>
+          <p id="mic-state" class="note" role="status"></p>
+        </div>
+      </section>
+
+      <!-- 4. Chrome -->
+      <section class="step" data-step="3" aria-labelledby="t3" hidden>
+        <h1 id="t3">Chrome (optional)</h1>
+        <p class="lead">Jarvis works faster and more accurately in your own Chrome when it can read the page. This is a one-time switch.</p>
+        <ol class="howto">
+          <li>
+            Open Chrome and go to
+            <span class="code code--inline"><code>chrome://inspect/#remote-debugging</code><button id="copy-chrome" type="button" class="btn btn--ghost btn--small">Copy</button></span>
+          </li>
+          <li>Turn on remote debugging for this browser.</li>
+          <li>Come back here and press Check.</li>
+        </ol>
+        <div class="row">
+          <button id="check-chrome" type="button" class="btn btn--ghost">Check</button>
+          <p id="chrome-state" class="note" role="status"></p>
+        </div>
+      </section>
+
+      <!-- 5. Done -->
+      <section class="step" data-step="4" aria-labelledby="t4" hidden>
+        <h1 id="t4">You're set</h1>
+        <p class="lead">Say <strong>"Hey Jarvis"</strong> or hold <kbd>Ctrl</kbd>+<kbd>Win</kbd> to talk. You can also type in the panel from the tray icon.</p>
+        <dl class="keys">
+          <dt><kbd>Ctrl</kbd>+<kbd>Win</kbd> (hold)</dt>
+          <dd>Push to talk</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd></dt>
+          <dd>Open the panel to type a request</dd>
+          <dt>Touch mouse or keyboard</dt>
+          <dd>Take over (Jarvis pauses)</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd></dt>
+          <dd>Resume</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Backspace</kbd></dt>
+          <dd>Stop the current task</dd>
+        </dl>
+        <p class="note">You can run this setup again from the tray menu (Setup…).</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <button id="back" type="button" class="btn btn--ghost">Back</button>
+      <button id="next" type="button" class="btn btn--primary btn--large">Next</button>
+    </footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

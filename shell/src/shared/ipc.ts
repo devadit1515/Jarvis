@@ -3,6 +3,8 @@
 // in global screen space; each overlay subtracts its own display origin.
 
 import type {
+  OnboardingStatus,
+  VoiceInstallEvent,
   AgentState,
   CaptionRole,
   CardEvent,
@@ -29,6 +31,21 @@ export const Channels = {
   panelControl: 'panel:control',
   panelCursorTest: 'panel:cursor-test',
   panelAudioStatus: 'panel:audio-status',
+  panelMemoryList: 'panel:memory-list',
+  panelMemoryForget: 'panel:memory-forget',
+  panelLoginItemGet: 'panel:login-item-get',
+  panelLoginItemSet: 'panel:login-item-set',
+  panelOpenSetup: 'panel:open-setup',
+  setupMessage: 'setup:message',
+  setupState: 'setup:state',
+  setupOnboarding: 'setup:onboarding',
+  setupAcceptConsent: 'setup:accept-consent',
+  setupSetApiKey: 'setup:set-api-key',
+  setupSetVoice: 'setup:set-voice',
+  setupInstallVoice: 'setup:install-voice',
+  setupMicCheck: 'setup:mic-check',
+  setupCopy: 'setup:copy',
+  setupClose: 'setup:close',
   audioPort: 'audio:port'
 } as const
 
@@ -68,6 +85,7 @@ export interface OverlaySnapshot {
   cursor: DipPoint | null
   voice: boolean
   micUnavailable: boolean
+  setup: boolean
 }
 
 export type OverlayMessage =
@@ -85,12 +103,16 @@ export type OverlayMessage =
   | { type: 'activeDisplay'; displayId: number }
   | { type: 'connection'; connected: boolean }
   | { type: 'voice'; enabled: boolean; unavailable: boolean }
+  /** Packaged first run in progress (engine environment being installed). */
+  | { type: 'setup'; active: boolean }
   /** Live mic RMS (0-1), ~20 Hz, only while the engine's orb mode is listening. */
   | { type: 'micLevel'; level: number }
 
 export type ConnectionPhase = 'connecting' | 'connected' | 'disconnected' | 'stopped'
 
 export interface EngineStatus {
+  /** Packaged first run: Python and dependencies are being installed before the engine can start. */
+  firstRun: boolean
   phase: ConnectionPhase
   mode: 'spawn' | 'attach'
   port: number | null
@@ -148,6 +170,49 @@ export interface PanelApi {
   control(action: ControlAction): Promise<Result<null>>
   cursorTest(): Promise<Result<null>>
   audioStatus(): Promise<AudioStatus>
+  memoryList(): Promise<Result<Record<string, string>>>
+  memoryForget(key: string): Promise<Result<{ forgotten: boolean }>>
+  loginItem(): Promise<LoginItemState>
+  setLoginItem(on: boolean): Promise<LoginItemState>
+  openSetup(): void
+}
+
+export interface LoginItemState {
+  /** Only the installed app can register itself; dev builds report unsupported. */
+  supported: boolean
+  openAtLogin: boolean
+}
+
+// ------------------------------------------------------------------ setup wizard
+
+export interface SetupState {
+  status: EngineStatus
+  settings: Settings | null
+  audio: AudioStatus
+}
+
+export type SetupMessage =
+  | { type: 'status'; status: EngineStatus }
+  | { type: 'settings'; settings: Settings }
+  | { type: 'audio'; audio: AudioStatus }
+  | { type: 'onboarding'; status: OnboardingStatus }
+  | { type: 'voiceInstall'; event: VoiceInstallEvent }
+  | { type: 'voiceReady' }
+  | { type: 'micLevel'; level: number }
+
+export interface SetupApi {
+  onMessage(cb: (msg: SetupMessage) => void): void
+  state(): Promise<SetupState>
+  onboarding(): Promise<Result<OnboardingStatus>>
+  acceptConsent(): Promise<Result<Settings>>
+  /** The key goes straight to the engine (Windows Credential Manager); never logged or stored by the shell. */
+  setApiKey(key: string): Promise<Result<{ has_key: boolean }>>
+  setVoice(patch: { voice?: boolean; wake_word?: boolean }): Promise<Result<Settings>>
+  installVoice(): Promise<Result<{ started: boolean }>>
+  /** Open the mic for a level check without sending audio to the engine. */
+  micCheck(on: boolean): void
+  copy(text: string): void
+  close(): void
 }
 
 // ------------------------------------------------------------------ audio window <-> main

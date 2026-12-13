@@ -16,7 +16,12 @@ const api: PanelApi = {
   setSettings: (patch) => ipcRenderer.invoke(Channels.panelSettingsSet, patch),
   control: (action) => ipcRenderer.invoke(Channels.panelControl, action),
   cursorTest: () => ipcRenderer.invoke(Channels.panelCursorTest),
-  audioStatus: () => ipcRenderer.invoke(Channels.panelAudioStatus)
+  audioStatus: () => ipcRenderer.invoke(Channels.panelAudioStatus),
+  memoryList: () => ipcRenderer.invoke(Channels.panelMemoryList),
+  memoryForget: (key) => ipcRenderer.invoke(Channels.panelMemoryForget, String(key)),
+  loginItem: () => ipcRenderer.invoke(Channels.panelLoginItemGet),
+  setLoginItem: (on) => ipcRenderer.invoke(Channels.panelLoginItemSet, on === true),
+  openSetup: () => ipcRenderer.send(Channels.panelOpenSetup)
 }
 
 contextBridge.exposeInMainWorld('jarvis', api)

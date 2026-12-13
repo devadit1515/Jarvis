@@ -23,6 +23,7 @@ let connected = false
 let orbMode: OrbMode = 'idle'
 let voiceOn = false
 let micUnavailable = false
+let firstRun = false
 
 // ------------------------------------------------------------------ label bubble
 
@@ -93,6 +94,10 @@ function applyOrb(mode: OrbMode, level: number): void {
   const muted = connected && (!voiceOn || micUnavailable)
   orbEl.className = `orb orb--${connected ? mode : 'offline'}${muted ? ' orb--muted' : ''}${connected && voiceOn && micUnavailable ? ' orb--mic-unavailable' : ''}`
   orbEl.title = !voiceOn ? 'Voice is off' : micUnavailable ? 'Microphone unavailable' : ''
+  if (!connected && firstRun) {
+    orbEl.className = 'orb orb--setup'
+    orbEl.title = 'Setting up Jarvis (first run, a few minutes)'
+  }
   orbEl.style.setProperty('--level', level.toFixed(3))
 }
 
@@ -127,6 +132,7 @@ api.onMessage((msg: OverlayMessage) => {
       connected = s.connected
       voiceOn = s.voice
       micUnavailable = s.micUnavailable
+      firstRun = s.setup
       applyState(s.state, s.reason)
       applyOrb(s.orb.mode, s.orb.level)
       timeline.reset(s.timeline)
@@ -179,6 +185,10 @@ api.onMessage((msg: OverlayMessage) => {
     case 'voice':
       voiceOn = msg.enabled
       micUnavailable = msg.unavailable
+      applyOrb(orbMode, 0)
+      break
+    case 'setup':
+      firstRun = msg.active
       applyOrb(orbMode, 0)
       break
     case 'micLevel':

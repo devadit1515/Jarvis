@@ -26,7 +26,7 @@ VK_BACK = 0x08
 VK_RETURN = 0x0D
 VK_SHIFT, VK_CONTROL, VK_MENU = 0x10, 0x11, 0x12
 VK_LWIN, VK_RWIN = 0x5B, 0x5C
-VK_CTRLS = {0x11, 0xA2, 0xA3}
+VK_SHIFTS = {0x10, 0xA0, 0xA1}
 WM_KEYUP, WM_SYSKEYUP = 0x0101, 0x0105
 
 
@@ -42,7 +42,7 @@ class WindowsInputHooks(InputHooks):
         self._on_user_input: Callable[[str], None] = lambda kind: None
         self._on_kill: Callable[[], None] = lambda: None
         self._on_resume: Callable[[], None] = lambda: None
-        self.on_ptt: Callable[[bool], None] | None = None  # push-to-talk: Ctrl+Win held
+        self.on_ptt: Callable[[bool], None] | None = None  # push-to-talk: Shift+Win held
         self._ptt_down = False
         self._motion = MotionFilter(threshold=4, settle=0.3)
         self.last_user_input_at: float = 0.0
@@ -131,11 +131,17 @@ class WindowsInputHooks(InputHooks):
         return win32.user32.CallNextHookEx(None, code, wparam, lparam)
 
     def _track_ptt(self, vk: int, wparam: int) -> None:
-        is_win, is_ctrl = vk in (VK_LWIN, VK_RWIN), vk in VK_CTRLS
-        if not (is_win or is_ctrl):
+        """Push-to-talk while Shift+Win are held. Any third key (Shift+Win+S for the
+        snipping tool, Shift+Win+arrow to move a window) means it was a Windows
+        shortcut, not talking: end the turn, which then transcribes to nothing."""
+        is_win, is_shift = vk in (VK_LWIN, VK_RWIN), vk in VK_SHIFTS
+        if not (is_win or is_shift):
+            if self._ptt_down and wparam in (win32.WM_KEYDOWN, win32.WM_SYSKEYDOWN):
+                self._ptt_down = False
+                self.on_ptt(False)
             return
         if wparam in (win32.WM_KEYDOWN, win32.WM_SYSKEYDOWN):
-            other = _down(VK_CONTROL) if is_win else (_down(VK_LWIN) or _down(VK_RWIN))
+            other = _down(VK_SHIFT) if is_win else (_down(VK_LWIN) or _down(VK_RWIN))
             if other and not self._ptt_down:
                 self._ptt_down = True
                 self.on_ptt(True)

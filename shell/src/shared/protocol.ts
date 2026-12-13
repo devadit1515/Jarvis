@@ -35,6 +35,25 @@ export interface Settings {
   voice?: boolean
   /** "Hey Jarvis" wake word. Absent on engines without voice support. */
   wake_word?: boolean
+  keep_trajectories_days?: number
+  /** Set by the setup wizard; until true, nothing acts on the desktop. */
+  consent_accepted?: boolean
+}
+
+export interface OnboardingStatus {
+  consent_accepted: boolean
+  has_api_key: boolean
+  chrome_remote_debugging: boolean
+  voice_ready: boolean
+  voice_models_installed: boolean
+  voice_installing: boolean
+}
+
+export interface VoiceInstallEvent {
+  status: 'downloading' | 'loading' | 'done' | 'error'
+  error?: string
+  /** Not in protocol.md: optional 0-1 progress; shown as a bar when present. */
+  progress?: number
 }
 
 // ---------------------------------------------------------------- handshake
@@ -129,6 +148,12 @@ export interface RpcMethods {
   'ui.answer': { params: { request_id: string; answer: string }; result: null }
   /** Re-shows (and later re-speaks) a pending card's question. */
   'ui.replay': { params: { request_id: string }; result: null }
+  'secrets.set_api_key': { params: { key: string }; result: { has_key: boolean } }
+  'secrets.status': { params: undefined; result: { has_key: boolean } }
+  'onboarding.status': { params: undefined; result: OnboardingStatus }
+  'voice.install': { params: undefined; result: { started: boolean } }
+  'memory.list': { params: undefined; result: Record<string, string> }
+  'memory.forget': { params: { key: string }; result: { forgotten: boolean } }
   /** Phase 7: TTS became audible (true) or the playback queue drained / was flushed (false). */
   'audio.playback': { params: { playing: boolean }; result: null }
 }
@@ -151,6 +176,9 @@ export interface EngineEvents {
   card_close: { request_id: string }
   orb: { mode: OrbMode; level?: number }
   settings: Settings
+  onboarding: { needed: boolean }
+  voice: { ready: boolean }
+  voice_install: VoiceInstallEvent
 }
 
 export type EngineEventName = keyof EngineEvents

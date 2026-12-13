@@ -34,6 +34,8 @@ export class AudioBridge implements AudioSink {
   /** Set when opening failed; only toggling Voice on again (off -> on) retries. */
   private micUnavailable = false
   private readonly fakeMic = process.env.JARVIS_FAKE_MIC === '1'
+  /** Setup wizard mic check: mic open for the level meter, audio not sent to the engine. */
+  private micCheck = false
   private _status: AudioStatus = { supported: false, micOpen: false, micUnavailable: false, playing: false, error: null }
 
   constructor(private readonly host: AudioBridgeHost) {}
@@ -116,8 +118,23 @@ export class AudioBridge implements AudioSink {
     }
   }
 
+  /** Open (or close) the mic for the setup wizard's level check. A user-initiated check retries an unavailable mic. */
+  setMicCheck(on: boolean): void {
+    if (on === this.micCheck) return
+    this.micCheck = on
+    if (on && this.micUnavailable) {
+      this.micUnavailable = false
+      this.setStatus({ micUnavailable: false, error: null })
+    }
+    this.syncMic()
+  }
+
+  private get streaming(): boolean {
+    return this.voiceOn && this.host.connected()
+  }
+
   private syncMic(): void {
-    const on = this.voiceOn && this.host.connected() && !this.micUnavailable
+    const on = (this.streaming || this.micCheck) && !this.micUnavailable
     this.post({ t: 'mic', on, fake: this.fakeMic })
   }
 
@@ -141,7 +158,7 @@ export class AudioBridge implements AudioSink {
       case 'mic': {
         const pcm = new Uint8Array(msg.pcm)
         if (pcm.byteLength !== MIC_FRAME_BYTES) return
-        if (this.host.connected()) {
+        if (this.streaming) {
           this.host.sendBinary(encodeAudioFrame(AudioFrameKind.MicPcm16k, this.seq, pcm))
           this.seq = (this.seq + 1) >>> 0
         }
