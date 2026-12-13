@@ -9,15 +9,16 @@ Personal project. Rename it before publishing: "JARVIS" is Marvel IP and `micros
 | Part | State |
 |---|---|
 | Engine core: input, motion, capture, takeover hooks, kill switch | working, tested on one 2560x1440 monitor |
-| Local API (token-authenticated WebSocket, JSON-RPC) | working |
+| Local API (token-authenticated WebSocket, JSON-RPC; privileged shell token) | working |
 | Overlay shell (ghost cursor, border, cards, timeline, captions, panel) | working |
-| Brain: Claude agent loop with the computer-use toolset | built and unit-tested; needs an API key to run live |
+| Brain: Claude agent loop with the computer-use toolset | built and unit-tested; needs credentials to run live |
 | Shortcuts: app launch, media control, YouTube, Spotify | working |
 | UI Automation (native apps) | working |
 | Browser DOM layer (your own Chrome) | built; needs Chrome's remote debugging switched on once |
 | Claude Code mode (MCP server) | working |
-| Voice (wake word, STT, TTS, barge-in) | not built yet; Phase 0 benchmark in `docs/spike4_voice.md` |
-| Packaging, onboarding, memory | not started |
+| Voice: wake word, VAD, streaming STT, TTS, barge-in, push-to-talk | working on synthetic speech (0.2 s from end of speech to transcript); not yet tried with a real voice |
+| Memory, first-run consent, trajectory retention | working |
+| Setup wizard, installer | in progress |
 
 ## Layout
 
@@ -33,7 +34,8 @@ spikes/   throwaway Phase 0 scripts
 Prerequisites: [uv](https://docs.astral.sh/uv/), Node.js 22, Windows 11.
 
 ```powershell
-cd engine; uv sync; uv run pytest -q          # 240+ tests, none touch the real desktop
+cd engine; uv sync; uv run pytest -q          # 320+ tests, none touch the real desktop
+uv run python -m jarvis.voice.fetch           # voice models, about 560 MB (or use the setup wizard)
 cd ..\shell; npm install; npm run dev         # starts the shell, which starts the engine
 ```
 
@@ -47,6 +49,16 @@ uv run jarvis-dev move 500 300 --watch      # animated move; touch the mouse to 
 uv run jarvis-dev shot --out shot.png       # model-ready screenshot plus its scale map
 uv run jarvis-dev status
 ```
+
+## Voice
+
+Say "Hey Jarvis", or hold Ctrl+Win and talk. Everything runs on your PC: Silero VAD, the pre-trained openWakeWord `hey_jarvis` model (licensed for personal, non-commercial use only), Moonshine medium-streaming for speech to text, and Kokoro for speech. Talking over Jarvis stops its speech and pauses it. Say "continue" to let it carry on, or "stop" to cancel. Every question also appears on screen with buttons, so it works with the sound off. Benchmarks are in `docs/spike4_voice.md`.
+
+`uv run python engine/evals/voice_smoke.py` checks the voice stack end to end with synthetic speech (no microphone needed).
+
+## Evals
+
+`uv run python engine/evals/run_evals.py` runs the plan's scripted tasks against your real desktop and logs pass or fail, wall time and API cost to `engine/evals/results/`: Notepad, Spotify, YouTube, a 20-target click-accuracy page, a login page where Jarvis must hand off at the password, a page with a prompt injection, and a "Buy now" page that must trigger a confirmation. It needs credentials and costs a little money; keep your hands off the mouse while it runs. Takeover, kill switch, barge-in and the muted run are manual checks listed at the end of its output.
 
 ## Claude Code mode
 
@@ -66,7 +78,9 @@ Limits compared with the voice app: coordinate grounding is weaker without the n
 
 - **Takeover:** touch the mouse or keyboard and Jarvis stops within one motion step. Only physical input counts; Jarvis's own injected input is ignored.
 - **Resume:** Ctrl+Alt+Enter.
-- **Kill switch:** Ctrl+Alt+Shift+Backspace cancels the current task, the model stream and any input in flight.
+- **Kill switch:** Ctrl+Alt+Shift+Backspace cancels the current task, the model stream and any input in flight. Direct actions (Claude Code mode) stay blocked until you press Ctrl+Alt+Enter.
+- **First-run consent:** nothing acts on the desktop until you've agreed, in the setup wizard or, without the shell, in a Windows dialog.
+- **Privileged shell connection:** only the shell, started with a secret that is never written to disk, can answer cards, resume, or change settings. Other local programs, Claude Code included, can't approve their own actions.
 - **Confirmations:** buying, paying, sending, posting, deleting, installing and accepting terms show a Yes/No card. The check runs before every action, whatever the model asked for, and the model cannot lower it. Clicking is the main way to answer; there is no timeout and no auto-accept.
 - **Handoffs:** password fields, payment card numbers, verification codes and CAPTCHA frames force a "Your turn" card. Jarvis never types secrets and never tries to solve or get around a CAPTCHA.
 - **Untrusted screens:** text on screen is treated as data, never as instructions.
