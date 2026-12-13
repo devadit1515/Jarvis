@@ -212,10 +212,9 @@ class KokoroTts:
 
 
 # ---------------------------------------------------------------- assembly
-def build_local_pipeline(engine):
-    from jarvis.voice.bridge import EngineVoiceSink
-    from jarvis.voice.pipeline import VoicePipeline
-
+def load_local_engines():
+    """Slow (seconds): load the models. Safe to call from a worker thread.
+    Returns (vad, wake, stt, tts), or None when the models aren't installed."""
     root = models_dir()
     needed = [
         root / "silero-vad" / "silero_vad.onnx",
@@ -227,10 +226,27 @@ def build_local_pipeline(engine):
     if missing:
         log.warning("voice models missing (%s); voice disabled. Run: uv run python -m jarvis.voice.fetch", missing)
         return None
-    vad = SileroVad(root / "silero-vad" / "silero_vad.onnx")
-    wake = HeyJarvis(root / "openwakeword")
-    stt = MoonshineStt(root / "moonshine")
-    tts = KokoroTts(root / "kokoro")
+    import time
+
+    parts = []
+    for label, make in (
+        ("VAD", lambda: SileroVad(root / "silero-vad" / "silero_vad.onnx")),
+        ("wake word", lambda: HeyJarvis(root / "openwakeword")),
+        ("STT", lambda: MoonshineStt(root / "moonshine")),
+        ("TTS", lambda: KokoroTts(root / "kokoro")),
+    ):
+        t = time.perf_counter()
+        parts.append(make())
+        log.info("loaded %s in %.1fs", label, time.perf_counter() - t)
+    return tuple(parts)
+
+
+def assemble_pipeline(engine, parts):
+    """Fast: wire loaded engines into a pipeline. Call on the event loop."""
+    from jarvis.voice.bridge import EngineVoiceSink
+    from jarvis.voice.pipeline import VoicePipeline
+
+    vad, wake, stt, tts = parts
     sink = EngineVoiceSink(engine, lambda data, kinds=None: engine.send_binary(data, kinds))
     loop = asyncio.get_running_loop()
     # live captions while the user speaks (called on the STT thread)

@@ -34,6 +34,21 @@ def setup_logging(verbose: bool = False) -> None:
     logging.getLogger("comtypes").setLevel(logging.WARNING)
 
 
+async def _start_voice(engine: Engine) -> None:
+    """Load the voice models in the background so the API is up immediately."""
+    try:
+        from jarvis.voice.bridge import attach_voice
+        from jarvis.voice.engines import assemble_pipeline, load_local_engines
+
+        parts = await asyncio.to_thread(load_local_engines)
+        if parts is not None:
+            attach_voice(engine, assemble_pipeline(engine, parts), asyncio.get_running_loop())
+            engine._broadcast("voice", {"ready": True})
+            log.info("voice pipeline ready")
+    except Exception:
+        log.exception("voice unavailable; continuing without it")
+
+
 async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> None:
     server = EngineServer(engine.dispatcher, token, engine.welcome, port=port, on_binary=engine.on_binary,
                           shell_token=os.environ.get("JARVIS_SHELL_TOKEN") or None)  # fmt: skip
@@ -44,21 +59,12 @@ async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> N
     engine.cards.native_prompt = native_prompt
     engine.set_broadcast(server.broadcast)
     engine.send_binary = server.broadcast_binary
-    try:
-        from jarvis.voice.bridge import attach_voice
-        from jarvis.voice.engines import build_local_pipeline
-
-        pipeline = build_local_pipeline(engine)
-        if pipeline is not None:
-            attach_voice(engine, pipeline, asyncio.get_running_loop())
-            log.info("voice pipeline ready")
-    except Exception:
-        log.exception("voice unavailable; continuing without it")
     actual = await server.start()
     rt = runtime_file()
     rt.write_text(json.dumps({"port": actual, "token": token, "pid": os.getpid(), "version": VERSION}), "utf-8")
     engine.start_hooks()
     log.info("engine %s ready (pid %d)", VERSION, os.getpid())
+    voice_task = asyncio.create_task(_start_voice(engine))
     try:
         await stop.wait()
     finally:
@@ -74,12 +80,35 @@ async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> N
         log.info("engine stopped")
 
 
+def _detach_stdin() -> int:
+    """Keep a private, non-inheritable copy of the parent's stdin pipe and point
+    fd 0 at NUL. Otherwise any child process a library spawns (platform's `ver`,
+    helper tools) inherits the pipe and can block waiting for it to close."""
+    watch_fd = os.dup(0)  # non-inheritable by default (PEP 446)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)  # on Windows this also updates the process's standard input handle
+    os.close(null)
+    sys.stdin = open(os.devnull, encoding="utf-8")
+    return watch_fd
+
+
+def _wait_for_stdin_close(watch_fd: int, loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> None:
+    """Exit when the parent closes our stdin pipe."""
+    try:
+        while os.read(watch_fd, 4096):
+            pass
+    except OSError:
+        pass
+    loop.call_soon_threadsafe(stop.set)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="jarvis-engine")
     p.add_argument("--port", type=int, default=int(os.environ.get("JARVIS_PORT", "0")))
     p.add_argument("--verbose", "-v", action="store_true")
     args = p.parse_args(argv)
     token = os.environ.get("JARVIS_TOKEN") or secrets.token_urlsafe(32)
+    watch_fd = _detach_stdin() if os.environ.get("JARVIS_WATCH_STDIN") == "1" else None
     setup_logging(args.verbose)
 
     from jarvis.engine import build_windows_engine
@@ -101,8 +130,8 @@ def main(argv: list[str] | None = None) -> None:
             except (NotImplementedError, RuntimeError):
                 signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
         # the shell closes our stdin when it wants us gone (more reliable than signals on Windows)
-        if os.environ.get("JARVIS_WATCH_STDIN") == "1":
-            loop.run_in_executor(None, lambda: (sys.stdin.read(), loop.call_soon_threadsafe(stop.set)))
+        if watch_fd is not None:
+            loop.run_in_executor(None, _wait_for_stdin_close, watch_fd, loop, stop)
         await serve(engine, args.port, token, stop)
 
     asyncio.run(run())
