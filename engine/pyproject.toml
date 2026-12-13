@@ -18,6 +18,10 @@ dependencies = [
     "winrt-runtime>=4.2.1",
     "mcp>=2.3.0",
     "dxcam>=0.3.0",
+    "moonshine-voice==0.1.6",
+    "kokoro-onnx==0.6.1",
+    "onnxruntime>=1.32",
+    "openwakeword>=0.6.0",
 ]
 
 [project.scripts]
@@ -42,3 +46,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "desktop: touches the real desktop (moves the mouse, captures the screen); skipped unless JARVIS_DESKTOP_TESTS=1",
 ]
+
+[tool.uv]
+# Windows-only for now; without this uv's all-platform lock silently picks openwakeword 0.4.0
+environments = ["sys_platform == 'win32'"]

@@ -170,3 +170,21 @@ async def test_empty_transcript_is_ignored(rig):
     await p.on_ptt(False, t)
     await p.idle()
     assert sink.submitted == []
+
+
+@pytest.mark.parametrize("raw,clean", [("Hey Jarvis, open Notepad.", "open Notepad."), ("jarvis play music", "play music"),
+                                       ("OK Jarvis... stop", "stop"), ("Open Jarvis docs", "Open Jarvis docs")])  # fmt: skip
+def test_strip_wake_phrase(raw, clean):
+    from jarvis.voice.pipeline import strip_wake_phrase
+
+    assert strip_wake_phrase(raw) == clean
+
+
+async def test_wake_phrase_only_is_ignored(rig):
+    p, sink, wake, stt = rig
+    stt.text = "Hey Jarvis."
+    await p.on_ptt(True, 0.0)
+    t = await push(p, SPEECH, 20)
+    await p.on_ptt(False, t)
+    await p.idle()
+    assert sink.submitted == []

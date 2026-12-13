@@ -58,6 +58,14 @@ class Sink(Protocol):
     def broadcast(self, method: str, params: dict) -> None: ...
 
 
+_WAKE_PREFIX = re.compile(r"^\s*(?:(?:hey|hi|ok|okay)\s+)?jarvis\b[\s,.!?]*", re.IGNORECASE)
+
+
+def strip_wake_phrase(text: str) -> str:
+    """'Hey Jarvis, open Notepad.' -> 'open Notepad.'"""
+    return _WAKE_PREFIX.sub("", text, count=1).strip()
+
+
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z' ]+", "", text.lower()).strip()
 
@@ -87,11 +95,13 @@ class VoicePipeline:
         speech = self.vad.is_speech(pcm)
         if self.machine.mode is Mode.LISTENING:
             self._buf += pcm
+            if self._streaming:
+                self.stt.feed(pcm)
         else:
             self._preroll.append(pcm)
         frame_actions = self.machine.on_frame(speech, t)
         if Action.BARGE_IN in frame_actions:
-            self._buf = bytearray(b"".join(self._preroll)) + pcm
+            self._apply_listen_start(frame_actions)
         actions += frame_actions
         await self._handle(actions)
 
@@ -127,9 +137,17 @@ class VoicePipeline:
             await asyncio.gather(*pending, return_exceptions=True)
 
     # ---------------------------------------------------------- internals
+    @property
+    def _streaming(self) -> bool:
+        return hasattr(self.stt, "begin") and hasattr(self.stt, "feed") and hasattr(self.stt, "finish")
+
     def _apply_listen_start(self, actions: list[Action]) -> None:
-        if Action.START_LISTENING in actions:
+        if Action.START_LISTENING in actions or Action.BARGE_IN in actions:
             self._buf = bytearray(b"".join(self._preroll))
+            if self._streaming:
+                self.stt.begin()
+                if self._buf:
+                    self.stt.feed(bytes(self._buf))
 
     def _orb_for_mode(self) -> str:
         return {Mode.IDLE: "idle", Mode.LISTENING: "listening", Mode.THINKING: "thinking",
@@ -155,7 +173,8 @@ class VoicePipeline:
 
     async def _transcribe_and_route(self, audio: bytes) -> None:
         try:
-            text = (await self.stt.transcribe(audio)).strip()
+            text = (await (self.stt.finish() if self._streaming else self.stt.transcribe(audio))).strip()
+            text = strip_wake_phrase(text)
         except Exception:
             log.exception("transcription failed")
             text = ""
