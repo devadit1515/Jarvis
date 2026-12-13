@@ -216,7 +216,53 @@ class Engine:
         d.register("secrets.status", key_status)
 
     def attach_agent(self, agent) -> None:
+        """Also exposes the agent's policy-gated tools over RPC for the
+        Claude Code MCP shim: same gate, same cards, same overlay."""
         self.agent = agent
+        d = self.dispatcher
+        from jarvis.brain.computer import ToolError
+        from jarvis.brain.gate import HandedOff, ToolDenied
+
+        async def gated(fn):
+            async with self.manual_action():
+                try:
+                    out = await fn()
+                except HandedOff as e:
+                    return {"content": [{"type": "text", "text": str(e)}]}
+                except (ToolError, ToolDenied, ActionError) as e:
+                    raise RpcError(ACTION_FAILED, str(e)) from e
+                return {"content": out.content}
+
+        async def computer_act(action: str, input: dict | None = None):
+            agent.gate.turn += 1  # each MCP call counts as a turn for one-shot approvals
+            return await gated(lambda: agent.computer.execute(str(action), dict(input or {})))
+
+        async def shortcut_run(name: str, input: dict | None = None):
+            if agent.shortcuts is None:
+                raise RpcError(ACTION_FAILED, "shortcuts are not available")
+            return await gated(lambda: agent.shortcuts.run(str(name), dict(input or {})))
+
+        async def handoff(message: str, reason: str = "other"):
+            agent.narrator.say(message)
+            answer = await self.cards.show("handoff", message, body=f"Reason: {reason}")
+            return {"answer": answer}
+
+        async def confirm(summary: str, risk: str = "other"):
+            agent.narrator.say(summary)
+            answer = await self.cards.show("confirm", summary, risk=risk)
+            approved = answer.strip().lower() in ("yes", "y")
+            if approved:
+                agent.gate.grant_approval()
+            return {"approved": approved}
+
+        def narrate(text: str):
+            agent.narrator.milestone(str(text))
+
+        d.register("computer.act", computer_act)
+        d.register("shortcut.run", shortcut_run)
+        d.register("ui.handoff", handoff)
+        d.register("ui.confirm", confirm)
+        d.register("ui.narrate", narrate)
 
     def status(self) -> dict:
         backend = getattr(self.screen, "backend", type(self.screen).__name__)

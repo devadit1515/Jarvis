@@ -171,7 +171,11 @@ class ComputerTools:
         th = asyncio.to_thread
 
         if name == "screenshot":
-            shot = await th(self.capture)
+            monitor = inp.get("monitor")  # not part of the model toolset; used by the MCP shim
+            try:
+                shot = await th(self.capture, None if monitor is None else int(monitor))
+            except ValueError as e:
+                raise ToolError(str(e)) from e
             return ToolOutput.image(_png(shot.image))
 
         if name == "zoom":

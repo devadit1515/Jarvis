@@ -16,14 +16,14 @@ dependencies = [
     "winrt-windows-foundation>=4!10.0.28000.3231",
     "winrt-windows-foundation-collections>=4!10.0.28000.3231",
     "winrt-runtime>=4.2.1",
+    "mcp>=2.3.0",
+    "dxcam>=0.3.0",
 ]
-
-[project.optional-dependencies]
-capture = ["dxcam>=0.0.5"]
 
 [project.scripts]
 jarvis-dev = "jarvis.cli:main"
 jarvis-engine = "jarvis.daemon:main"
+jarvis-mcp = "jarvis.mcp_server:main"
 
 [dependency-groups]
 dev = ["pytest>=8.4", "pytest-asyncio>=1.0"]
