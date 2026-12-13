@@ -1,0 +1,171 @@
+"""Token-authenticated WebSocket server on 127.0.0.1."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+from typing import Any, Awaitable, Callable
+
+from websockets.asyncio.server import Server, ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
+
+from jarvis.api.rpc import Dispatcher, notification
+
+log = logging.getLogger(__name__)
+
+AUTH_TIMEOUT = 5.0
+CLOSE_UNAUTHORIZED = 4401
+CLIENT_KINDS = {"shell", "cli", "mcp", "test"}
+
+BinaryHandler = Callable[[bytes, "Client"], Awaitable[None] | None]
+
+
+class Client:
+    """One connection. All outgoing messages go through a single queue so
+    events and replies arrive in the order they were produced."""
+
+    def __init__(self, conn: ServerConnection, kind: str) -> None:
+        self.conn = conn
+        self.kind = kind
+        self._queue: asyncio.Queue[str | bytes | None] = asyncio.Queue()
+        self._writer = asyncio.create_task(self._write_loop())
+
+    def enqueue(self, data: str | bytes) -> None:
+        self._queue.put_nowait(data)
+
+    async def send(self, data: str | bytes) -> None:
+        self.enqueue(data)
+
+    def close(self) -> None:
+        self._queue.put_nowait(None)
+
+    async def _write_loop(self) -> None:
+        while (data := await self._queue.get()) is not None:
+            try:
+                await self.conn.send(data)
+            except ConnectionClosed:
+                return
+
+
+class EngineServer:
+    def __init__(
+        self,
+        dispatcher: Dispatcher,
+        token: str,
+        welcome: Callable[[], dict],
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        on_binary: BinaryHandler | None = None,
+    ) -> None:
+        self.dispatcher = dispatcher
+        self._token = token
+        self._welcome = welcome
+        self.host = host
+        self.port = port
+        self.on_binary = on_binary
+        self.clients: set[Client] = set()
+        self._server: Server | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    async def start(self) -> int:
+        self._loop = asyncio.get_running_loop()
+        self._server = await serve(
+            self._handle, self.host, self.port, max_size=16 * 1024 * 1024, process_request=self._check_origin
+        )
+        self.port = self._server.sockets[0].getsockname()[1] if self._server.sockets else self.port
+        log.info("engine API listening on ws://%s:%d", self.host, self.port)
+        return self.port
+
+    async def stop(self) -> None:
+        if self._server:
+            self._server.close()
+            await self._server.wait_closed()
+
+    # ---------------------------------------------------------- broadcast
+    def broadcast(self, method: str, params: dict | None = None) -> None:
+        """Thread-safe: may be called from hook or worker threads."""
+        if self._loop is None:
+            return
+        text = notification(method, params)
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self._loop:
+            self._fanout(text)
+        else:
+            self._loop.call_soon_threadsafe(self._fanout, text)
+
+    def broadcast_binary(self, data: bytes, kinds: set[str] | None = None) -> None:
+        if self._loop is None:
+            return
+        self._loop.call_soon_threadsafe(self._fanout, data, kinds)
+
+    def _fanout(self, data: str | bytes, kinds: set[str] | None = None) -> None:
+        for c in list(self.clients):
+            if kinds is None or c.kind in kinds:
+                c.enqueue(data)
+
+    # ---------------------------------------------------------- connections
+    @staticmethod
+    def _check_origin(conn: ServerConnection, request: Any):
+        # Browsers always send Origin; our own clients (Electron main via `ws`, Python) do not.
+        # Refusing web origins stops a malicious page from even trying tokens.
+        origin = request.headers.get("Origin")
+        if origin and origin.startswith(("http://", "https://")):
+            return conn.respond(403, "Forbidden\n")
+        return None
+
+    async def _handle(self, conn: ServerConnection) -> None:
+        client = await self._authenticate(conn)
+        if client is None:
+            return
+        self.clients.add(client)
+        log.info("client connected: %s", client.kind)
+        tasks: set[asyncio.Task] = set()
+        try:
+            async for message in conn:
+                if isinstance(message, bytes):
+                    if self.on_binary:
+                        r = self.on_binary(message, client)
+                        if asyncio.iscoroutine(r):
+                            await r
+                    continue
+                # each request runs concurrently, so control.kill is never stuck behind a slow input.move
+                t = asyncio.create_task(self._reply(client, message))
+                tasks.add(t)
+                t.add_done_callback(tasks.discard)
+        except ConnectionClosed:
+            pass
+        finally:
+            self.clients.discard(client)
+            client.close()
+            log.info("client disconnected: %s", client.kind)
+
+    async def _reply(self, client: Client, message: str) -> None:
+        reply = await self.dispatcher.handle_text(message, context=client)
+        if reply is not None:
+            await client.send(reply)
+
+    async def _authenticate(self, conn: ServerConnection) -> Client | None:
+        try:
+            raw = await asyncio.wait_for(conn.recv(), AUTH_TIMEOUT)
+            msg = json.loads(raw)
+            ok = (
+                isinstance(msg, dict)
+                and msg.get("type") == "hello"
+                and isinstance(msg.get("token"), str)
+                and hmac.compare_digest(msg["token"].encode(), self._token.encode())
+            )
+        except (asyncio.TimeoutError, ConnectionClosed, json.JSONDecodeError, TypeError, UnicodeDecodeError):
+            ok = False
+            msg = {}
+        if not ok:
+            await conn.close(CLOSE_UNAUTHORIZED, "unauthorized")
+            return None
+        kind = msg.get("client") if msg.get("client") in CLIENT_KINDS else "cli"
+        await conn.send(json.dumps({"type": "welcome", **self._welcome()}))
+        return Client(conn, kind)

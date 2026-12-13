@@ -1,0 +1,71 @@
+"""Paths and user settings. Secrets never live here (see memory/secrets in Phase 9)."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+from jarvis.actuators.motion import Speed
+
+VERSION = "0.1.0"
+
+
+def app_dir() -> Path:
+    base = os.environ.get("JARVIS_HOME") or os.path.join(os.environ.get("APPDATA", str(Path.home())), "Jarvis")
+    p = Path(base)
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def runtime_file() -> Path:
+    override = os.environ.get("JARVIS_RUNTIME_FILE")
+    return Path(override) if override else app_dir() / "runtime.json"
+
+
+NARRATION_LEVELS = ("off", "brief", "detailed")
+
+
+@dataclass
+class Settings:
+    speed: str = Speed.NORMAL.value
+    narration: str = "brief"
+    max_long_edge: int = 1280
+    model: str = "claude-sonnet-5-5"
+
+    def validate(self) -> None:
+        Speed(self.speed)
+        if self.narration not in NARRATION_LEVELS:
+            raise ValueError(f"narration must be one of {NARRATION_LEVELS}")
+        if not 640 <= int(self.max_long_edge) <= 1920:
+            raise ValueError("max_long_edge must be between 640 and 1920")
+        self.max_long_edge = int(self.max_long_edge)
+
+    def update(self, patch: dict) -> Settings:
+        known = {f.name for f in fields(self)}
+        unknown = set(patch) - known
+        if unknown:
+            raise ValueError(f"unknown settings: {sorted(unknown)}")
+        merged = Settings(**{**asdict(self), **patch})
+        merged.validate()
+        return merged
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def settings_file() -> Path:
+    return app_dir() / "settings.json"
+
+
+def load_settings() -> Settings:
+    try:
+        data = json.loads(settings_file().read_text("utf-8"))
+        return Settings().update({k: v for k, v in data.items() if k in Settings.__dataclass_fields__})
+    except (FileNotFoundError, ValueError, TypeError):
+        return Settings()
+
+
+def save_settings(s: Settings) -> None:
+    settings_file().write_text(json.dumps(s.as_dict(), indent=2), "utf-8")

@@ -1,0 +1,221 @@
+"""Engine composition: platform objects, safety, actuators and the RPC surface."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from typing import Any, AsyncIterator, Callable
+
+from jarvis.actuators.input import Actuator, ActionError
+from jarvis.actuators.motion import Speed
+from jarvis.actuators.screen import Screenshotter
+from jarvis.api.rpc import ACTION_FAILED, Dispatcher, RpcError
+from jarvis.config import VERSION, Settings, load_settings, save_settings
+from jarvis.platform.base import InputDriver, InputHooks, MouseButton, ScreenSource
+from jarvis.safety.control import AgentControl, ControlState, TaskPaused
+from jarvis.ui import CardBroker
+
+log = logging.getLogger(__name__)
+
+Broadcast = Callable[[str, dict], None]
+
+
+class Engine:
+    def __init__(
+        self,
+        driver: InputDriver,
+        screen: ScreenSource,
+        hooks: InputHooks | None,
+        *,
+        settings: Settings | None = None,
+        persist_settings: bool = True,
+        clipboard=None,
+    ) -> None:
+        self.driver = driver
+        self.screen = screen
+        self.hooks = hooks
+        self.settings = settings or load_settings()
+        self._persist = persist_settings
+        self.control = AgentControl()
+        self._broadcast: Broadcast = lambda m, p: None
+        self.actuator = Actuator(
+            driver, self.control, self._emit_event, speed=Speed(self.settings.speed), clipboard=clipboard
+        )
+        self.shots = Screenshotter(screen, driver)
+        self.cards = CardBroker(lambda m, p: self._broadcast(m, p), self.control)
+        self._input_lock = asyncio.Lock()
+        self.dispatcher = Dispatcher()
+        self.control.add_listener(self._on_state)
+        self._register()
+
+    # ---------------------------------------------------------- wiring
+    def set_broadcast(self, fn: Broadcast) -> None:
+        self._broadcast = fn
+
+    def _emit_event(self, event: dict) -> None:
+        event = dict(event)
+        self._broadcast(event.pop("type"), event)
+
+    def _on_state(self, state: ControlState, reason: str) -> None:
+        self._broadcast("state", {"state": state.value, "reason": reason})
+        if state is ControlState.IDLE and reason == "killed":
+            self.cards.cancel_all("cancel")
+
+    def start_hooks(self) -> None:
+        if self.hooks:
+            self.hooks.start(on_user_input=self.control.on_user_input, on_kill=self._on_kill_switch)
+
+    def stop_hooks(self) -> None:
+        if self.hooks:
+            self.hooks.stop()
+
+    def _on_kill_switch(self) -> None:
+        log.warning("kill switch pressed")
+        self.control.kill()
+
+    def welcome(self) -> dict:
+        return {
+            "version": VERSION,
+            "state": self.control.state.value,
+            "monitors": [m.as_dict() for m in self.shots.monitors(refresh=True)],
+            "settings": self.settings.as_dict(),
+        }
+
+    # ---------------------------------------------------------- task scoping
+    @contextlib.asynccontextmanager
+    async def manual_action(self) -> AsyncIterator[None]:
+        """Direct input calls (CLI, MCP, panel) behave like a one-step task so
+        takeover and the kill switch apply. If the user has taken over, refuse
+        until they resume."""
+        if self.control.state is ControlState.PAUSED:
+            raise TaskPaused("the user has taken control; ask them to resume (Ctrl+Alt+Enter) first")
+        async with self._input_lock:
+            owns_task = self.control.state is ControlState.IDLE
+            if owns_task:
+                self.control.begin_task()
+            try:
+                yield
+            finally:
+                if owns_task and self.control.state is ControlState.RUNNING:
+                    self.control.end_task()
+
+    async def _act(self, fn: Callable[[], Any]) -> Any:
+        async with self.manual_action():
+            try:
+                return await asyncio.to_thread(fn)
+            except ActionError as e:
+                raise RpcError(ACTION_FAILED, str(e)) from e
+
+    # ---------------------------------------------------------- RPC surface
+    def _register(self) -> None:
+        d = self.dispatcher
+        a = self.actuator
+
+        d.register("system.ping", lambda: "pong")
+        d.register("system.status", self.status)
+
+        d.register("control.pause", lambda reason="paused by user": self.control.pause(reason))
+        d.register("control.resume", self.control.resume)
+        d.register("control.kill", self.control.kill)
+
+        def position():
+            x, y = self.driver.cursor_position()
+            return {"x": x, "y": y}
+
+        d.register("input.position", position)
+
+        async def move(x: int, y: int, speed: str | None = None):
+            await self._act(lambda: a.move(int(x), int(y), speed=Speed(speed) if speed else None))
+            px, py = self.driver.cursor_position()
+            return {"x": px, "y": py, "landing_error": a.last_landing_error}
+
+        def with_speed(speed: str | None, fn: Callable[[], Any]) -> Callable[[], Any]:
+            if not speed:
+                return fn
+
+            def run():
+                saved = a.speed
+                a.speed = Speed(speed)
+                try:
+                    return fn()
+                finally:
+                    a.speed = saved
+
+            return run
+
+        async def click(x: int, y: int, button: str = "left", count: int = 1, speed: str | None = None):
+            await self._act(
+                with_speed(speed, lambda: a.click(int(x), int(y), button=MouseButton(button), count=int(count)))
+            )
+
+        async def drag(x0: int, y0: int, x1: int, y1: int):
+            await self._act(lambda: a.drag(int(x0), int(y0), int(x1), int(y1)))
+
+        async def scroll(x: int, y: int, dy: int, dx: int = 0):
+            await self._act(lambda: a.scroll(int(x), int(y), int(dx), int(dy)))
+
+        async def type_text(text: str, speed: str | None = None):
+            await self._act(with_speed(speed, lambda: a.type_text(str(text))))
+
+        async def key(combo: str):
+            await self._act(lambda: a.key_combo(str(combo)))
+
+        d.register("input.move", move)
+        d.register("input.click", click)
+        d.register("input.drag", drag)
+        d.register("input.scroll", scroll)
+        d.register("input.type", type_text)
+        d.register("input.key", key)
+
+        d.register("screen.monitors", lambda: [m.as_dict() for m in self.shots.monitors(refresh=True)])
+
+        async def capture(monitor: int | None = None, max_long_edge: int | None = None, format: str = "png"):
+            edge = int(max_long_edge or self.settings.max_long_edge)
+            shot = await asyncio.to_thread(self.shots.take, monitor, edge)
+            data, media = shot.encode("jpeg" if format == "jpeg" else "png")
+            return {"image": data, "media_type": media, "scale_map": shot.scale_map.as_dict()}
+
+        d.register("screen.capture", capture)
+
+        d.register("settings.get", lambda: self.settings.as_dict())
+        d.register("settings.set", self.update_settings)
+
+        def answer(request_id: str, answer: str):
+            if not self.cards.answer(request_id, answer):
+                raise ValueError(f"no pending card {request_id}")
+
+        d.register("ui.answer", answer)
+
+    def status(self) -> dict:
+        backend = getattr(self.screen, "backend", type(self.screen).__name__)
+        return {
+            "state": self.control.state.value,
+            "pause_reason": self.control.pause_reason,
+            "monitors": [m.as_dict() for m in self.shots.monitors()],
+            "settings": self.settings.as_dict(),
+            "capture_backend": backend,
+            "pending_cards": self.cards.pending,
+        }
+
+    def update_settings(self, **patch) -> dict:
+        self.settings = self.settings.update(patch)
+        self.actuator.speed = Speed(self.settings.speed)
+        if self._persist:
+            save_settings(self.settings)
+        self._broadcast("settings", self.settings.as_dict())
+        return self.settings.as_dict()
+
+
+def build_windows_engine(**kw) -> Engine:
+    from jarvis.platform.windows.hooks import WindowsInputHooks
+    from jarvis.platform.windows.input import WindowsInput, get_clipboard_text, set_clipboard_text
+    from jarvis.platform.windows.screen import WindowsScreen
+
+    return Engine(
+        WindowsInput(),
+        WindowsScreen(),
+        WindowsInputHooks(),
+        clipboard=(get_clipboard_text, set_clipboard_text),
+        **kw,
+    )

@@ -1,0 +1,89 @@
+"""Engine daemon: `jarvis-engine` (spawned by the shell, or run by hand)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import logging.handlers
+import os
+import secrets
+import signal
+import sys
+
+from jarvis.api.server import EngineServer
+from jarvis.config import VERSION, app_dir, runtime_file
+from jarvis.engine import Engine
+
+log = logging.getLogger("jarvis")
+
+
+def setup_logging(verbose: bool = False) -> None:
+    logs = app_dir() / "logs"
+    logs.mkdir(exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    fh = logging.handlers.RotatingFileHandler(logs / "engine.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    fh.setFormatter(fmt)
+    sh = logging.StreamHandler(sys.stderr)
+    sh.setFormatter(fmt)
+    root = logging.getLogger()
+    root.handlers[:] = [fh, sh]
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    logging.getLogger("websockets").setLevel(logging.WARNING)
+    logging.getLogger("comtypes").setLevel(logging.WARNING)
+
+
+async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> None:
+    server = EngineServer(engine.dispatcher, token, engine.welcome, port=port)
+    engine.set_broadcast(server.broadcast)
+    actual = await server.start()
+    rt = runtime_file()
+    rt.write_text(json.dumps({"port": actual, "token": token, "pid": os.getpid(), "version": VERSION}), "utf-8")
+    engine.start_hooks()
+    log.info("engine %s ready (pid %d)", VERSION, os.getpid())
+    try:
+        await stop.wait()
+    finally:
+        engine.control.kill()
+        engine.stop_hooks()
+        await server.stop()
+        try:
+            data = json.loads(rt.read_text("utf-8"))
+            if data.get("pid") == os.getpid():
+                rt.unlink()
+        except (OSError, ValueError):
+            pass
+        log.info("engine stopped")
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="jarvis-engine")
+    p.add_argument("--port", type=int, default=int(os.environ.get("JARVIS_PORT", "0")))
+    p.add_argument("--verbose", "-v", action="store_true")
+    args = p.parse_args(argv)
+    token = os.environ.get("JARVIS_TOKEN") or secrets.token_urlsafe(32)
+    setup_logging(args.verbose)
+
+    from jarvis.engine import build_windows_engine
+
+    engine = build_windows_engine()
+
+    async def run() -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except (NotImplementedError, RuntimeError):
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
+        # the shell closes our stdin when it wants us gone (more reliable than signals on Windows)
+        if os.environ.get("JARVIS_WATCH_STDIN") == "1":
+            loop.run_in_executor(None, lambda: (sys.stdin.read(), loop.call_soon_threadsafe(stop.set)))
+        await serve(engine, args.port, token, stop)
+
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()

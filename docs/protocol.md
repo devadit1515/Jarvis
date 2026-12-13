@@ -1,0 +1,95 @@
+# Engine local API
+
+The engine daemon listens on a WebSocket at `ws://127.0.0.1:<port>/`. The Electron shell, the `jarvis-dev` CLI and the `jarvis-mcp` shim all connect to it the same way.
+
+## Discovery and auth
+
+When the shell spawns the engine, it passes `JARVIS_PORT` and `JARVIS_TOKEN` in the environment. If they are absent, the engine picks a free port and a random token itself. Either way, it writes them to `%APPDATA%\Jarvis\runtime.json`:
+
+```json
+{ "port": 51234, "token": "…", "pid": 1234, "version": "0.1.0" }
+```
+
+The first message on every connection must be a hello. Anything else, or a wrong token, closes the socket with code 4401.
+
+```json
+{ "type": "hello", "token": "…", "client": "shell" }
+```
+
+`client` is one of `shell`, `cli`, `mcp`. The engine answers:
+
+```json
+{ "type": "welcome", "version": "0.1.0", "state": "idle", "monitors": [ … ], "settings": { … } }
+```
+
+## Requests
+
+After the welcome, text frames carry JSON-RPC 2.0. Requests have an `id`; the engine replies with `result` or `error`.
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "method": "input.click", "params": { "x": 640, "y": 400 } }
+```
+
+Error codes: `-32601` unknown method, `-32602` bad params, `-32000` action failed, `-32001` interrupted (user took over or kill switch), `-32002` blocked by safety policy.
+
+All coordinates are **physical virtual-desktop pixels**. Monitors left of or above the primary have negative coordinates.
+
+| Method | Params | Result |
+|---|---|---|
+| `system.ping` | | `"pong"` |
+| `system.status` | | `{state, pause_reason, monitors, settings, capture_backend}` |
+| `control.pause` | `{reason?}` | `null` |
+| `control.resume` | | `null` |
+| `control.kill` | | `null` |
+| `input.position` | | `{x, y}` |
+| `input.move` | `{x, y, speed?}` | `{x, y, landing_error}` |
+| `input.click` | `{x, y, button?, count?}` | `null` |
+| `input.drag` | `{x0, y0, x1, y1}` | `null` |
+| `input.scroll` | `{x, y, dx?, dy}` | `null` |
+| `input.type` | `{text}` | `null` |
+| `input.key` | `{combo}` e.g. `"ctrl+shift+t"` or `"ctrl+a Delete"` | `null` |
+| `screen.monitors` | | `[Monitor]` |
+| `screen.capture` | `{monitor?, max_long_edge?, format?}` | `{image (base64), media_type, scale_map}` |
+| `settings.get` | | `Settings` |
+| `settings.set` | partial `Settings` | `Settings` |
+| `task.submit` | `{text}` | `{task_id}` (Phase 3) |
+| `ui.answer` | `{request_id, answer}` | `null` |
+
+`speed` is `watch`, `normal` or `fast`. `button` is `left`, `right` or `middle`.
+
+Input methods called from a client mark a task as running for their duration, so takeover and the kill switch work the same way they do for agent tasks.
+
+## Events (engine to clients)
+
+Events are JSON-RPC notifications: no `id`, the event name in `method`, the payload in `params`. Every client receives every event; clients ignore what they don't need.
+
+| Event | Params | Shell behaviour |
+|---|---|---|
+| `state` | `{state: idle\|running\|paused, reason}` | amber border while `running`; "Paused, say continue" pill while `paused` |
+| `cursor_path` | `{points: [[t, x, y], …], duration, speed}` | ghost cursor animates along the points, starting now; `t` is seconds from start |
+| `cursor_click` | `{x, y, button, count}` | ripple at the point |
+| `cursor_abort` | | ghost cursor stops where it is and fades |
+| `caption` | `{text, role: assistant\|user, partial?}` | caption strip; partial user captions replace the previous partial |
+| `timeline` | `{id, text, status: running\|done\|failed}` | upsert a row in the action timeline |
+| `card` | `{request_id, kind: confirm\|ask\|handoff, title, body?, options?, risk?}` | show the card; answer with `ui.answer` |
+| `card_close` | `{request_id}` | remove the card |
+| `orb` | `{mode: idle\|listening\|thinking\|speaking, level?}` | orb state; `level` is 0–1 mic RMS |
+| `settings` | `Settings` | refresh the panel |
+
+Card answers: `confirm` takes `"yes"` or `"no"`; `ask` takes one of `options` or free text; `handoff` takes `"done"` or `"cancel"`.
+
+## Binary frames (Phase 7)
+
+Binary frames carry audio. Byte 0 is the kind, bytes 1–3 are reserved (zero), bytes 4–7 are a little-endian uint32 sequence number, and the rest is the payload.
+
+| Kind | Direction | Payload |
+|---|---|---|
+| `0x01` | shell to engine | mic audio, 16 kHz mono PCM16 LE, 20 ms (640 bytes), already echo-cancelled |
+| `0x02` | engine to shell | TTS audio, 24 kHz mono PCM16 LE, any length |
+| `0x03` | engine to shell | flush: stop TTS playback now (barge-in); empty payload |
+
+## Settings
+
+```json
+{ "speed": "normal", "narration": "brief", "max_long_edge": 1280, "model": "claude-sonnet-5-5" }
+```

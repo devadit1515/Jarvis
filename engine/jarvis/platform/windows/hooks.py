@@ -18,12 +18,12 @@ from typing import Callable
 
 from jarvis.platform.base import InputHooks
 from jarvis.platform.windows import win32
+from jarvis.safety.takeover import MotionFilter
 
 log = logging.getLogger(__name__)
 
 VK_BACK = 0x08
 VK_SHIFT, VK_CONTROL, VK_MENU = 0x10, 0x11, 0x12
-_MOVE_THRESHOLD_PX = 4  # ignore sub-threshold desk bumps
 
 
 def _down(vk: int) -> bool:
@@ -37,7 +37,7 @@ class WindowsInputHooks(InputHooks):
         self._ready = threading.Event()
         self._on_user_input: Callable[[str], None] = lambda kind: None
         self._on_kill: Callable[[], None] = lambda: None
-        self._last_physical_pt: tuple[int, int] | None = None
+        self._motion = MotionFilter(threshold=4, settle=0.3)
         self.last_user_input_at: float = 0.0
         # keep references so ctypes callbacks are not garbage collected
         self._mouse_proc = win32.HOOKPROC(self._mouse_cb)
@@ -86,15 +86,14 @@ class WindowsInputHooks(InputHooks):
             if code >= 0:
                 info = ctypes.cast(lparam, ctypes.POINTER(win32.MSLLHOOKSTRUCT)).contents
                 injected = info.flags & (win32.LLMHF_INJECTED | win32.LLMHF_LOWER_IL_INJECTED)
-                if not injected:
-                    pt = (info.pt.x, info.pt.y)
+                if injected:
                     if wparam == win32.WM_MOUSEMOVE:
-                        last = self._last_physical_pt
-                        self._last_physical_pt = pt
-                        if last is None or abs(pt[0] - last[0]) + abs(pt[1] - last[1]) >= _MOVE_THRESHOLD_PX:
-                            self._fire("mouse")
-                    else:
+                        self._motion.injected()
+                elif wparam == win32.WM_MOUSEMOVE:
+                    if self._motion.feed(info.pt.x, info.pt.y, time.monotonic()):
                         self._fire("mouse")
+                else:  # physical click or wheel: always a takeover
+                    self._fire("mouse")
         except Exception:  # never let an exception escape into the OS
             log.exception("mouse hook")
         return win32.user32.CallNextHookEx(None, code, wparam, lparam)
