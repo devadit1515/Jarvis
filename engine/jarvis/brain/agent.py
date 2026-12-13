@@ -98,8 +98,9 @@ class Agent:
     async def submit(self, text: str, echo_caption: bool = True) -> str:
         """Start a task. A new request supersedes one still running."""
         self._loop = asyncio.get_running_loop()
+        self.engine.control.locked_out = False  # a new request from the user (panel or voice) re-enables actions
         if self.busy:
-            self.engine.control.kill()
+            self.engine.control.kill(lockout=False)
             try:
                 await asyncio.wait_for(asyncio.shield(self._task), 5)
             except (asyncio.TimeoutError, asyncio.CancelledError, Exception):

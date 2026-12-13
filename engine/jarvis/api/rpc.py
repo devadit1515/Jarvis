@@ -18,6 +18,7 @@ INVALID_PARAMS = -32602
 ACTION_FAILED = -32000
 INTERRUPTED = -32001
 BLOCKED = -32002
+NOT_ALLOWED = -32003
 
 
 class RpcError(Exception):
@@ -38,6 +39,8 @@ Handler = Callable[..., Any | Awaitable[Any]]
 class Dispatcher:
     def __init__(self) -> None:
         self._methods: dict[str, Handler] = {}
+        # methods only a privileged connection (the shell) may call; in-process callers (context None) are trusted
+        self.privileged: set[str] = set()
 
     def register(self, name: str, fn: Handler) -> None:
         self._methods[name] = fn
@@ -69,6 +72,8 @@ class Dispatcher:
         fn = self._methods.get(msg["method"])
         if fn is None:
             return None if is_notification else _err(mid, METHOD_NOT_FOUND, f"unknown method {msg['method']}")
+        if msg["method"] in self.privileged and context is not None and not getattr(context, "privileged", False):
+            return None if is_notification else _err(mid, NOT_ALLOWED, f"{msg['method']} is only allowed from the Jarvis shell")
         params = msg.get("params") or {}
         if not isinstance(params, dict):
             return None if is_notification else _err(mid, INVALID_PARAMS, "params must be an object")

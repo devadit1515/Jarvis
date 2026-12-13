@@ -12,19 +12,20 @@ from jarvis.engine import Engine
 from tests.fakes import FakeDriver, FakeScreen
 
 TOKEN = "s3cret-token"
+SHELL = "shell-only-secret"
 
 
 @pytest.fixture
 async def rig():
     engine = Engine(FakeDriver(), FakeScreen(), None, settings=Settings(speed="fast"), persist_settings=False)
-    server = EngineServer(engine.dispatcher, TOKEN, engine.welcome)
+    server = EngineServer(engine.dispatcher, TOKEN, engine.welcome, shell_token=SHELL)
     engine.set_broadcast(server.broadcast)
     port = await server.start()
     yield engine, server, port
     await server.stop()
 
 
-async def hello(port, token=TOKEN):
+async def hello(port, token=SHELL):
     ws = await connect(f"ws://127.0.0.1:{port}/")
     await ws.send(json.dumps({"type": "hello", "token": token, "client": "test"}))
     return ws
@@ -47,6 +48,28 @@ async def test_welcome_after_hello(rig):
     assert w["type"] == "welcome"
     assert len(w["monitors"]) == 2
     assert w["settings"]["speed"] == "fast"
+    await ws.close()
+
+
+async def test_runtime_token_cannot_answer_cards_or_drive_raw_input(rig):
+    engine, _, port = rig
+    ws = await hello(port, token=TOKEN)
+    w = json.loads(await ws.recv())
+    assert w["privileged"] is False
+    for i, (method, params) in enumerate([("ui.answer", {"request_id": "card-1", "answer": "yes"}),
+                                          ("input.click", {"x": 1, "y": 1}), ("control.resume", {}),
+                                          ("settings.set", {"speed": "fast"}), ("task.submit", {"text": "x"})], 1):  # fmt: skip
+        r, _ = await rpc(ws, method, params, id=i)
+        assert r["error"]["code"] == -32003, method
+    r, _ = await rpc(ws, "system.ping", id=99)
+    assert r["result"] == "pong"
+    await ws.close()
+
+
+async def test_shell_token_is_privileged(rig):
+    _, _, port = rig
+    ws = await hello(port)
+    assert json.loads(await ws.recv())["privileged"] is True
     await ws.close()
 
 

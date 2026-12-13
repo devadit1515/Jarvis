@@ -35,7 +35,12 @@ def setup_logging(verbose: bool = False) -> None:
 
 
 async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> None:
-    server = EngineServer(engine.dispatcher, token, engine.welcome, port=port, on_binary=engine.on_binary)
+    server = EngineServer(engine.dispatcher, token, engine.welcome, port=port, on_binary=engine.on_binary,
+                          shell_token=os.environ.get("JARVIS_SHELL_TOKEN") or None)  # fmt: skip
+    engine.cards.has_answerer = lambda: server.has_privileged_client
+    from jarvis.platform.windows.prompt import native_prompt
+
+    engine.cards.native_prompt = native_prompt
     engine.set_broadcast(server.broadcast)
     engine.send_binary = server.broadcast_binary
     try:

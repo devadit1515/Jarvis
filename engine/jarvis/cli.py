@@ -139,6 +139,9 @@ def run_remote(info: dict, reqs: list[tuple[str, dict]], a: argparse.Namespace) 
                     print("event:", msg.get("method"), json.dumps(msg.get("params"))[:160], file=sys.stderr)
             if "error" in msg:
                 print(f"error: {msg['error']['message']}", file=sys.stderr)
+                if msg["error"].get("code") == -32003:
+                    print("hint: the running engine only accepts this from the shell; use --local, or press "
+                          "Ctrl+Alt+Enter to resume", file=sys.stderr)  # fmt: skip
                 return 1
             _show(method, msg.get("result"), a)
     return 0

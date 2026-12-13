@@ -274,15 +274,8 @@ async def launch_app(name: str) -> list:
 @server.tool()
 async def open_url(url: str) -> list:
     """Open an https/http/spotify:/ms-settings:/mailto: link with the default handler."""
-    from urllib.parse import urlparse
-
-    if urlparse(url).scheme.lower() not in {"http", "https", "spotify", "ms-settings", "mailto"}:
-        raise ToolError("only http, https, spotify:, ms-settings: and mailto: links are allowed")
-    status = await engine.call("system.status")
-    if status["state"] == "paused":
-        raise ToolError("The user has taken control. Ask them to resume (Ctrl+Alt+Enter) first.")
-    os.startfile(url)  # type: ignore[attr-defined]
-    return [TextContent(type="text", text=f"Opened {url}.")]
+    res = await engine.call("link.open", {"url": url})
+    return _to_mcp(res["content"])
 
 
 @server.tool()

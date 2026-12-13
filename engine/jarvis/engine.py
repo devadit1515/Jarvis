@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from typing import Any, AsyncIterator, Callable
 
 from jarvis.actuators.input import Actuator, ActionError
@@ -13,12 +14,19 @@ from jarvis.actuators.screen import Screenshotter
 from jarvis.api.rpc import ACTION_FAILED, Dispatcher, RpcError
 from jarvis.config import VERSION, Settings, load_settings, save_settings
 from jarvis.platform.base import InputDriver, InputHooks, MouseButton, ScreenSource
-from jarvis.safety.control import AgentControl, ControlState, TaskPaused
+from jarvis.safety.control import AgentControl, ControlState, TaskCancelled, TaskPaused
 from jarvis.ui import CardBroker
 
 log = logging.getLogger(__name__)
 
 Broadcast = Callable[[str, dict], None]
+USER_ACTIVE_GRACE = 2.0  # seconds after physical input during which direct actions are refused
+
+PRIVILEGED_METHODS = {
+    "input.move", "input.click", "input.drag", "input.scroll", "input.type", "input.key",
+    "ui.answer", "ui.replay", "control.resume", "settings.set", "secrets.set_api_key",
+    "audio.playback", "task.submit",
+}  # fmt: skip
 
 
 class Engine:
@@ -51,6 +59,7 @@ class Engine:
         self.dispatcher = Dispatcher()
         self.control.add_listener(self._on_state)
         self._register()
+        self.dispatcher.privileged |= PRIVILEGED_METHODS
 
     # ---------------------------------------------------------- wiring
     def set_broadcast(self, fn: Broadcast) -> None:
@@ -103,6 +112,12 @@ class Engine:
         until they resume."""
         if self.control.state is ControlState.PAUSED:
             raise TaskPaused("the user has taken control; ask them to resume (Ctrl+Alt+Enter) first")
+        if self.control.locked_out:
+            raise TaskCancelled("the user stopped Jarvis with the kill switch; ask them to press Ctrl+Alt+Enter "
+                                "to allow actions again")  # fmt: skip
+        last = getattr(self.hooks, "last_user_input_at", 0.0) if self.hooks else 0.0
+        if last and time.monotonic() - last < USER_ACTIVE_GRACE:
+            raise TaskPaused("the user is using the mouse or keyboard right now; wait a moment and try again")
         async with self._input_lock:
             owns_task = self.control.state is ControlState.IDLE
             if owns_task:
@@ -112,6 +127,8 @@ class Engine:
             finally:
                 if owns_task and self.control.state is ControlState.RUNNING:
                     self.control.end_task()
+                elif owns_task and self.control.state is ControlState.PAUSED:
+                    self.control.release()  # resume then returns to idle; nothing is left "running"
 
     async def _act(self, fn: Callable[[], Any]) -> Any:
         async with self.manual_action():
@@ -302,7 +319,11 @@ class Engine:
             return await gated(lambda: agent.browser.run(str(name), dict(input or {})),
                                read_only=str(name) == "browser_snapshot")
 
+        async def open_link(url: str):
+            return await gated(lambda: agent._custom("open_url", {"url": str(url)}))
+
         d.register("browser.run", browser_run)
+        d.register("link.open", open_link)
         d.register("uia.snapshot", uia_snapshot)
         d.register("uia.act", uia_act)
 

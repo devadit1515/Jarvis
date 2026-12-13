@@ -23,6 +23,11 @@ class CardBroker:
         self._cards: dict[str, dict] = {}
         self._ids = itertools.count(1)
         self.on_card: Callable[[dict], None] | None = None  # e.g. speak the question
+        self._loop: asyncio.AbstractEventLoop | None = None
+        # set by the daemon: is a shell connected that can show cards and send answers?
+        self.has_answerer: Callable[[], bool] = lambda: True
+        # fallback when not: a native dialog only a real click can answer (kind, title, body) -> answer
+        self.native_prompt: Callable[[str, str, str], str] | None = None
 
     @property
     def pending(self) -> list[str]:
@@ -38,8 +43,12 @@ class CardBroker:
     ) -> str:
         if kind not in ("confirm", "ask", "handoff"):
             raise ValueError(f"unknown card kind {kind}")
+        self._loop = asyncio.get_running_loop()
+        if not self.has_answerer() and self.native_prompt is not None:
+            with self._control.user_input_expected():
+                return await asyncio.to_thread(self.native_prompt, kind, title, body)
         rid = f"card-{next(self._ids)}"
-        fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[str] = self._loop.create_future()
         self._pending[rid] = fut
         card = {"request_id": rid, "kind": kind, "title": title, "body": body}
         if kind == "confirm":
@@ -74,6 +83,20 @@ class CardBroker:
         return True
 
     def cancel_all(self, reason: str = "cancelled") -> None:
+        """Safe from any thread (the kill switch fires on the hook thread)."""
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            on_loop = asyncio.get_running_loop() is loop
+        except RuntimeError:
+            on_loop = False
+        if on_loop:
+            self._cancel_now(reason)
+        else:
+            loop.call_soon_threadsafe(self._cancel_now, reason)
+
+    def _cancel_now(self, reason: str) -> None:
         for fut in list(self._pending.values()):
             if not fut.done():
                 fut.set_result(reason)

@@ -28,9 +28,10 @@ class Client:
     """One connection. All outgoing messages go through a single queue so
     events and replies arrive in the order they were produced."""
 
-    def __init__(self, conn: ServerConnection, kind: str) -> None:
+    def __init__(self, conn: ServerConnection, kind: str, privileged: bool = False) -> None:
         self.conn = conn
         self.kind = kind
+        self.privileged = privileged
         self._queue: asyncio.Queue[str | bytes | None] = asyncio.Queue()
         self._writer = asyncio.create_task(self._write_loop())
 
@@ -61,9 +62,11 @@ class EngineServer:
         host: str = "127.0.0.1",
         port: int = 0,
         on_binary: BinaryHandler | None = None,
+        shell_token: str | None = None,
     ) -> None:
         self.dispatcher = dispatcher
         self._token = token
+        self._shell_token = shell_token  # passed by the shell at spawn time; never written to disk
         self._welcome = welcome
         self.host = host
         self.port = port
@@ -171,18 +174,22 @@ class EngineServer:
         try:
             raw = await asyncio.wait_for(conn.recv(), AUTH_TIMEOUT)
             msg = json.loads(raw)
-            ok = (
-                isinstance(msg, dict)
-                and msg.get("type") == "hello"
-                and isinstance(msg.get("token"), str)
-                and hmac.compare_digest(msg["token"].encode(), self._token.encode())
+            given = msg.get("token") if isinstance(msg, dict) and msg.get("type") == "hello" else None
+            privileged = bool(
+                isinstance(given, str) and self._shell_token
+                and hmac.compare_digest(given.encode(), self._shell_token.encode())
             )
+            ok = privileged or (isinstance(given, str) and hmac.compare_digest(given.encode(), self._token.encode()))
         except (asyncio.TimeoutError, ConnectionClosed, json.JSONDecodeError, TypeError, UnicodeDecodeError):
-            ok = False
+            ok = privileged = False
             msg = {}
         if not ok:
             await conn.close(CLOSE_UNAUTHORIZED, "unauthorized")
             return None
         kind = msg.get("client") if msg.get("client") in CLIENT_KINDS else "cli"
-        await conn.send(json.dumps({"type": "welcome", **self._welcome()}))
-        return Client(conn, kind)
+        await conn.send(json.dumps({"type": "welcome", "privileged": privileged, **self._welcome()}))
+        return Client(conn, kind, privileged)
+
+    @property
+    def has_privileged_client(self) -> bool:
+        return any(c.privileged for c in self.clients)
