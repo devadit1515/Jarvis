@@ -15,8 +15,8 @@ def tool(name, toolset="computer", **inp):
     return NS(type="tool_use", id=f"tu_{name}_{id(inp)}", name=name, input=inp, toolset_name=toolset)
 
 
-def custom(name, **inp):
-    return NS(type="tool_use", id=f"tu_{name}_{id(inp)}", name=name, input=inp, toolset_name=None)
+def custom(tool_name, **inp):
+    return NS(type="tool_use", id=f"tu_{tool_name}_{id(inp)}", name=tool_name, input=inp, toolset_name=None)
 
 
 def text(t):
@@ -286,3 +286,84 @@ async def test_ask_user_returns_answer(make):
     card = next(p for m, p in rig.events if m == "card")
     assert card["options"] == ["Focus", "Gym"]
     assert "Gym" in last_results(rig, 1)[0]["content"][0]["text"]
+
+
+# ---------------------------------------------------------------- shortcuts
+from jarvis.actuators.apps import AppEntry, AppIndex
+from jarvis.brain.shortcuts import Shortcuts
+from jarvis.platform.windows.media import NowPlaying
+
+
+class FakeLauncher:
+    def __init__(self):
+        self.launched = []
+
+    def index(self):
+        return AppIndex([AppEntry("Spotify", "SpotifyAB!Spotify"), AppEntry("Notepad", "Notepad!App")])
+
+    def launch(self, entry):
+        self.launched.append(entry.name)
+
+
+class FakeMedia:
+    def __init__(self):
+        self.actions = []
+
+    async def now_playing(self):
+        return [NowPlaying("Spotify", "Blinding Lights", "The Weeknd", "playing")]
+
+    async def control(self, action, app=None):
+        if action not in ("play", "pause", "toggle", "next", "previous"):
+            raise ValueError("bad action")
+        self.actions.append(action)
+        return f"{action} sent to Spotify"
+
+
+def with_shortcuts(rig, resolve=lambda q: "https://www.youtube.com/watch?v=abcdefghijk"):
+    opened = []
+    rig.agent.shortcuts = Shortcuts(FakeLauncher(), FakeMedia(), opened.append, resolve_video=resolve, settle=0)
+    rig.launcher, rig.media, rig.uris = rig.agent.shortcuts.launcher, rig.agent.shortcuts.media, opened
+    return rig
+
+
+async def test_launch_app_and_media_without_screenshots(make):
+    rig = with_shortcuts(make(
+        resp(custom("launch_app", name="the spotify app")),
+        resp(custom("media_control", action="play", app="")),
+        resp(custom("now_playing")),
+        resp(text("Playing Blinding Lights.")),
+    ))
+    await run(rig, "play music on spotify")
+    assert rig.launcher.launched == ["Spotify"]
+    assert rig.media.actions == ["play"]
+    assert "Blinding Lights" in last_results(rig, 3)[0]["content"][0]["text"]
+    assert rig.agent.computer.scale_map is None  # never took a screenshot
+
+
+async def test_launch_unknown_app_lists_candidates(make):
+    rig = with_shortcuts(make(resp(custom("launch_app", name="photoshop")), resp(text("Not installed."))))
+    await run(rig)
+    r = last_results(rig, 1)[0]
+    assert r["is_error"] and "photoshop" in r["content"].lower()
+
+
+async def test_youtube_play_opens_watch_url(make):
+    rig = with_shortcuts(make(resp(custom("youtube_play", query="lofi hip hop")), resp(text("Playing."))))
+    await run(rig)
+    assert rig.uris == ["https://www.youtube.com/watch?v=abcdefghijk"]
+
+
+async def test_youtube_play_falls_back_to_results_page(make):
+    def boom(q):
+        raise OSError("offline")
+
+    rig = with_shortcuts(make(resp(custom("youtube_play", query="lofi hip hop")), resp(text("Ok."))), resolve=boom)
+    await run(rig)
+    assert rig.uris == ["https://www.youtube.com/results?search_query=lofi+hip+hop"]
+    assert "click the right video" in last_results(rig, 1)[0]["content"][0]["text"]
+
+
+async def test_spotify_search_opens_uri(make):
+    rig = with_shortcuts(make(resp(custom("spotify_search", query="Blinding Lights")), resp(text("Ok."))))
+    await run(rig)
+    assert rig.uris == ["spotify:search:Blinding%20Lights"]

@@ -253,8 +253,21 @@ def build_windows_engine(with_agent: bool = False, **kw) -> Engine:
     if with_agent:
         from jarvis.brain.agent import Agent
         from jarvis.brain.caller import AnthropicCaller
+        from jarvis.brain.shortcuts import Shortcuts
+        from jarvis.platform.windows.apps import WindowsAppLauncher
+        from jarvis.platform.windows.media import WindowsMedia
         from jarvis.platform.windows.uia_inspect import UIAInspector
         from jarvis.secrets import get_api_key
 
-        engine.attach_agent(Agent(engine, AnthropicCaller(get_api_key), inspector=UIAInspector()))
+        launcher = WindowsAppLauncher()
+        shortcuts = Shortcuts(launcher, WindowsMedia(key_tap=engine.driver.tap), launcher.open_uri)
+        engine.attach_agent(
+            Agent(
+                engine,
+                AnthropicCaller(get_api_key),
+                inspector=UIAInspector(),
+                open_url=launcher.open_uri,
+                shortcuts=shortcuts,
+            )
+        )
     return engine

@@ -18,6 +18,7 @@ from jarvis.brain.gate import ActionGate, HandedOff, ToolDenied
 from jarvis.brain.history import prune_images
 from jarvis.brain.narrator import Narrator
 from jarvis.brain.prompt import SYSTEM_PROMPT
+from jarvis.brain.shortcuts import SHORTCUT_TOOL_NAMES
 from jarvis.brain.speech import SentenceSplitter
 from jarvis.brain.tools import CUSTOM_TOOL_NAMES, all_tools
 from jarvis.brain.trajectory import NullTrajectory, Trajectory
@@ -53,10 +54,12 @@ class Agent:
         *,
         inspector: TargetInspector | None = None,
         open_url: Callable[[str], None] = _open_with_shell,
+        shortcuts=None,
         trajectories: bool = True,
     ) -> None:
         self.engine = engine
         self.caller = caller
+        self.shortcuts = shortcuts
         self.narrator = Narrator(lambda m, p: engine._broadcast(m, p))
         self.gate = ActionGate(engine.cards)
         self.computer = ComputerTools(
@@ -304,6 +307,11 @@ class Agent:
         if name == "speak":
             self.narrator.milestone(str(inp.get("text", "")))
             return ToolOutput()
+        if name in SHORTCUT_TOOL_NAMES:
+            if self.shortcuts is None:
+                raise ToolError(f"{name} is not available here")
+            self.engine.control.check()
+            return await self.shortcuts.run(name, inp)
         if name == "ask_user":
             question = str(inp.get("question", ""))
             self.narrator.say(question)

@@ -75,6 +75,38 @@ CUSTOM_TOOLS: list[dict] = [
         {"monitor": {"type": "integer"}},
     ),
     _tool(
+        "launch_app",
+        "Start an installed app by name (desktop or Store app), e.g. 'Spotify', 'Notepad', 'Settings'. "
+        "Faster and more reliable than clicking through the Start menu.",
+        {"name": {"type": "string"}},
+    ),
+    _tool(
+        "media_control",
+        "Control whatever is playing (Spotify, a browser tab, any media app) without looking at the screen.",
+        {
+            "action": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous"]},
+            "app": {"type": "string", "description": "Optional app to target, e.g. 'spotify'. Empty for the current one."},
+        },
+    ),
+    _tool(
+        "now_playing",
+        "What is playing right now, in which app, and whether it is playing or paused. Use it to confirm "
+        "that music or a video actually started.",
+        {},
+    ),
+    _tool(
+        "youtube_play",
+        "Play a YouTube video: searches YouTube and opens the top result in the default browser. Put the "
+        "useful words in the query, e.g. 'MKBHD latest video' or 'lofi hip hop radio'.",
+        {"query": {"type": "string"}},
+    ),
+    _tool(
+        "spotify_search",
+        "Open Spotify's search results for a song, artist, album or playlist. You then click play on the "
+        "right result.",
+        {"query": {"type": "string"}},
+    ),
+    _tool(
         "open_url",
         "Open a web address or app link with the system handler (the user's default browser for "
         "https). Supports https, http, spotify:, ms-settings:, mailto:. Faster than clicking through menus.",

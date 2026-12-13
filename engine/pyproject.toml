@@ -11,6 +11,11 @@ dependencies = [
     "anthropic>=2.20.0",
     "keyring>=25.7.0",
     "comtypes>=1.5.0",
+    "rapidfuzz>=3.14.7",
+    "winrt-windows-media-control>=4!10.0.28000.3231",
+    "winrt-windows-foundation>=4!10.0.28000.3231",
+    "winrt-windows-foundation-collections>=4!10.0.28000.3231",
+    "winrt-runtime>=4.2.1",
 ]
 
 [project.optional-dependencies]
