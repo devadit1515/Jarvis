@@ -1,0 +1,118 @@
+"""Low-level mouse/keyboard hooks for takeover detection and the kill switch.
+
+Runs on a dedicated thread with its own message loop. Events flagged as
+injected (ours or any other software's) are ignored: only physical input
+counts as the user taking over. Callbacks run on the hook thread and must be
+quick; Windows silently removes a hook that takes longer than
+LowLevelHooksTimeout (about 1 s on Windows 11).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import threading
+import time
+from ctypes import wintypes as W
+from typing import Callable
+
+from jarvis.platform.base import InputHooks
+from jarvis.platform.windows import win32
+
+log = logging.getLogger(__name__)
+
+VK_BACK = 0x08
+VK_SHIFT, VK_CONTROL, VK_MENU = 0x10, 0x11, 0x12
+_MOVE_THRESHOLD_PX = 4  # ignore sub-threshold desk bumps
+
+
+def _down(vk: int) -> bool:
+    return bool(win32.user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+class WindowsInputHooks(InputHooks):
+    def __init__(self) -> None:
+        self._thread: threading.Thread | None = None
+        self._thread_id: int | None = None
+        self._ready = threading.Event()
+        self._on_user_input: Callable[[str], None] = lambda kind: None
+        self._on_kill: Callable[[], None] = lambda: None
+        self._last_physical_pt: tuple[int, int] | None = None
+        self.last_user_input_at: float = 0.0
+        # keep references so ctypes callbacks are not garbage collected
+        self._mouse_proc = win32.HOOKPROC(self._mouse_cb)
+        self._kbd_proc = win32.HOOKPROC(self._kbd_cb)
+
+    # ------------------------------------------------------------ public
+    def start(self, on_user_input: Callable[[str], None], on_kill: Callable[[], None]) -> None:
+        if self._thread:
+            return
+        self._on_user_input, self._on_kill = on_user_input, on_kill
+        self._thread = threading.Thread(target=self._run, name="jarvis-input-hooks", daemon=True)
+        self._thread.start()
+        if not self._ready.wait(2.0):
+            raise RuntimeError("input hooks failed to start")
+
+    def stop(self) -> None:
+        if self._thread_id is not None:
+            win32.user32.PostThreadMessageW(self._thread_id, win32.WM_QUIT, 0, 0)
+        if self._thread:
+            self._thread.join(2.0)
+        self._thread = None
+        self._thread_id = None
+        self._ready.clear()
+
+    # ------------------------------------------------------------ thread
+    def _run(self) -> None:
+        self._thread_id = win32.kernel32.GetCurrentThreadId()
+        hmod = win32.kernel32.GetModuleHandleW(None)
+        mh = win32.user32.SetWindowsHookExW(win32.WH_MOUSE_LL, self._mouse_proc, hmod, 0)
+        kh = win32.user32.SetWindowsHookExW(win32.WH_KEYBOARD_LL, self._kbd_proc, hmod, 0)
+        if not mh or not kh:
+            log.error("SetWindowsHookExW failed: %s", ctypes.get_last_error())
+        self._ready.set()
+        msg = W.MSG()
+        try:
+            while win32.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                pass
+        finally:
+            if mh:
+                win32.user32.UnhookWindowsHookEx(mh)
+            if kh:
+                win32.user32.UnhookWindowsHookEx(kh)
+
+    def _mouse_cb(self, code: int, wparam: int, lparam: int) -> int:
+        try:
+            if code >= 0:
+                info = ctypes.cast(lparam, ctypes.POINTER(win32.MSLLHOOKSTRUCT)).contents
+                injected = info.flags & (win32.LLMHF_INJECTED | win32.LLMHF_LOWER_IL_INJECTED)
+                if not injected:
+                    pt = (info.pt.x, info.pt.y)
+                    if wparam == win32.WM_MOUSEMOVE:
+                        last = self._last_physical_pt
+                        self._last_physical_pt = pt
+                        if last is None or abs(pt[0] - last[0]) + abs(pt[1] - last[1]) >= _MOVE_THRESHOLD_PX:
+                            self._fire("mouse")
+                    else:
+                        self._fire("mouse")
+        except Exception:  # never let an exception escape into the OS
+            log.exception("mouse hook")
+        return win32.user32.CallNextHookEx(None, code, wparam, lparam)
+
+    def _kbd_cb(self, code: int, wparam: int, lparam: int) -> int:
+        try:
+            if code >= 0:
+                info = ctypes.cast(lparam, ctypes.POINTER(win32.KBDLLHOOKSTRUCT)).contents
+                injected = info.flags & (win32.LLKHF_INJECTED | win32.LLKHF_LOWER_IL_INJECTED)
+                if not injected and wparam in (win32.WM_KEYDOWN, win32.WM_SYSKEYDOWN):
+                    if info.vkCode == VK_BACK and _down(VK_CONTROL) and _down(VK_MENU) and _down(VK_SHIFT):
+                        self._on_kill()
+                    else:
+                        self._fire("keyboard")
+        except Exception:
+            log.exception("keyboard hook")
+        return win32.user32.CallNextHookEx(None, code, wparam, lparam)
+
+    def _fire(self, kind: str) -> None:
+        self.last_user_input_at = time.monotonic()
+        self._on_user_input(kind)

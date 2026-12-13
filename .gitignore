@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Electron
+node_modules/
+shell/out/
+shell/dist/
+shell/release/
+
+# Runtime data and downloaded models
+models/
+spikes/out/
+*.log
+.env
+
+# Editor / tool state
+.impeccable/
+.vscode/
+.idea/
