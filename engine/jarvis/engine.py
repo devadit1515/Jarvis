@@ -46,6 +46,8 @@ class Engine:
         self.cards = CardBroker(lambda m, p: self._broadcast(m, p), self.control)
         self._input_lock = asyncio.Lock()
         self.agent = None  # attached by attach_agent()
+        self.voice_binary_handler = None  # set by voice.bridge.attach_voice()
+        self.send_binary = lambda data, kinds=None: None  # set by the daemon to the server's binary broadcast
         self.dispatcher = Dispatcher()
         self.control.add_listener(self._on_state)
         self._register()
@@ -80,6 +82,10 @@ class Engine:
     def _on_kill_switch(self) -> None:
         log.warning("kill switch pressed")
         self.control.kill()
+
+    async def on_binary(self, data: bytes, client) -> None:
+        if self.voice_binary_handler is not None:
+            await self.voice_binary_handler(data, client)
 
     def welcome(self) -> dict:
         return {

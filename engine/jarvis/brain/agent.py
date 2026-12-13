@@ -95,7 +95,7 @@ class Agent:
     def busy(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    async def submit(self, text: str) -> str:
+    async def submit(self, text: str, echo_caption: bool = True) -> str:
         """Start a task. A new request supersedes one still running."""
         self._loop = asyncio.get_running_loop()
         if self.busy:
@@ -105,7 +105,7 @@ class Agent:
             except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
                 pass
         task_id = f"task-{next(self._ids)}"
-        self._task = asyncio.create_task(self._run(text, task_id), name=task_id)
+        self._task = asyncio.create_task(self._run(text, task_id, echo_caption), name=task_id)
         return task_id
 
     async def wait(self) -> None:
@@ -142,7 +142,7 @@ class Agent:
         )
         return {"type": "text", "text": f"{text}\n\n<context>\n{ctx}\n</context>"}
 
-    async def _run(self, text: str, task_id: str) -> None:
+    async def _run(self, text: str, task_id: str, echo_caption: bool = True) -> None:
         eng = self.engine
         control = eng.control
         control.begin_task()
@@ -150,7 +150,8 @@ class Agent:
         self.computer.max_long_edge = eng.settings.max_long_edge
         traj = Trajectory(app_dir() / "trajectories", text) if self._trajectories else NullTrajectory()
         self.narrator.orb("thinking")
-        eng._broadcast("caption", {"text": text, "role": "user"})
+        if echo_caption:
+            eng._broadcast("caption", {"text": text, "role": "user"})
         self.messages.append({"role": "user", "content": [self._context_block(text)]})
         consecutive_errors = 0
         outcome = "done"

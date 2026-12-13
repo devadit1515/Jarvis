@@ -36,6 +36,8 @@ class Settings:
     max_long_edge: int = 1280
     model: str = "claude-sonnet-5-5"
     effort: str = "medium"
+    voice: bool = True
+    wake_word: bool = True
 
     def validate(self) -> None:
         Speed(self.speed)
@@ -48,6 +50,8 @@ class Settings:
         if not 640 <= int(self.max_long_edge) <= 1920:
             raise ValueError("max_long_edge must be between 640 and 1920")
         self.max_long_edge = int(self.max_long_edge)
+        self.voice = bool(self.voice)
+        self.wake_word = bool(self.wake_word)
 
     def update(self, patch: dict) -> Settings:
         known = {f.name for f in fields(self)}

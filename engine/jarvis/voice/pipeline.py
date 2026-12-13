@@ -74,11 +74,13 @@ class VoicePipeline:
         self._tts_queue: asyncio.Queue[str] = asyncio.Queue()
         self._tts_task: asyncio.Task | None = None
         self.muted = False  # narration off: captions only
+        self.wake_enabled = lambda: True
 
     # ---------------------------------------------------------- inputs
     async def on_mic(self, pcm: bytes, t: float) -> None:
         actions: list[Action] = []
-        woke = self.wake.process(pcm) if self.wake else False
+        woke = self.wake.process(pcm) if self.wake else False  # always fed: the model needs continuous audio
+        woke = woke and self.wake_enabled()
         if woke and self.machine.mode is not Mode.LISTENING:
             actions += self.machine.on_wake(t)
             self._apply_listen_start(actions)

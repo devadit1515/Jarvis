@@ -35,8 +35,19 @@ def setup_logging(verbose: bool = False) -> None:
 
 
 async def serve(engine: Engine, port: int, token: str, stop: asyncio.Event) -> None:
-    server = EngineServer(engine.dispatcher, token, engine.welcome, port=port)
+    server = EngineServer(engine.dispatcher, token, engine.welcome, port=port, on_binary=engine.on_binary)
     engine.set_broadcast(server.broadcast)
+    engine.send_binary = server.broadcast_binary
+    try:
+        from jarvis.voice.bridge import attach_voice
+        from jarvis.voice.engines import build_local_pipeline
+
+        pipeline = build_local_pipeline(engine)
+        if pipeline is not None:
+            attach_voice(engine, pipeline, asyncio.get_running_loop())
+            log.info("voice pipeline ready")
+    except Exception:
+        log.exception("voice unavailable; continuing without it")
     actual = await server.start()
     rt = runtime_file()
     rt.write_text(json.dumps({"port": actual, "token": token, "pid": os.getpid(), "version": VERSION}), "utf-8")
