@@ -219,11 +219,11 @@ function main(): void {
   // Start at login only makes sense for the installed app; a dev build would register bare electron.exe.
   const loginItem = (): LoginItemState => ({
     supported: app.isPackaged,
-    openAtLogin: app.isPackaged ? app.getLoginItemSettings().openAtLogin : false
+    openAtLogin: app.isPackaged ? app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin : false
   })
   ipcMain.handle(Channels.panelLoginItemGet, () => loginItem())
   ipcMain.handle(Channels.panelLoginItemSet, (_e, on: unknown) => {
-    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on === true })
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] })
     return loginItem()
   })
   ipcMain.on(Channels.panelOpenSetup, () => setup.open(true))
@@ -280,10 +280,14 @@ function main(): void {
   audioBridge.start()
   void supervisor.start()
 
+  // Opening Jarvis (desktop shortcut, Start menu) brings up the panel with the text box focused.
+  // Start-at-login passes --hidden so signing in to Windows doesn't pop a window.
+  if (!process.argv.includes('--hidden')) panel.show(true)
+
   // A second launch opens the panel; `--quit` asks the running instance to exit cleanly.
   app.on('second-instance', (_e, argv) => {
     if (argv.includes('--quit')) app.quit()
-    else panel.show()
+    else panel.show(true)
   })
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => app.quit())
   app.on('window-all-closed', () => {
